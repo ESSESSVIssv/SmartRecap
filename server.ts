@@ -181,8 +181,17 @@ async function startServer() {
     res.status(result.status).json(result.body);
   });
 
-  // Anonymous session bootstrap: maintains existing HttpOnly session or creates a fresh isolated user
-  app.get('/api/session', requireDatabaseConfigured, async (req, res) => {
+  // Anonymous session bootstrap: maintains existing HttpOnly cloud session, or signals local mode if DB isn't configured
+  app.get('/api/session', async (req, res) => {
+    if (!isDatabaseConfigured()) {
+      res.status(200).json({
+        mode: 'local',
+        userId: null,
+        profile: null,
+        isNew: false,
+      });
+      return;
+    }
     try {
       const cookies = parseCookies(req.headers.cookie);
       const existingToken = cookies[SESSION_COOKIE_NAME] || '';
@@ -190,6 +199,7 @@ async function startServer() {
         const existingUser = await findSessionUserByToken(existingToken);
         if (existingUser) {
           res.status(200).json({
+            mode: 'cloud',
             userId: existingUser.id,
             profile: toPublicProfile(existingUser),
             isNew: false,
@@ -201,6 +211,7 @@ async function startServer() {
       const { user, rawToken } = await createAnonymousSession();
       setSessionCookie(req, res, rawToken);
       res.status(200).json({
+        mode: 'cloud',
         userId: user.id,
         profile: toPublicProfile(user),
         isNew: true,
@@ -429,12 +440,24 @@ async function startServer() {
     }
   );
 
-  app.post('/api/ai/summarize', requireDatabaseConfigured, protectAiRoute, requireSession, async (req, res) => {
+  const requireSessionIfDbConfigured = (
+    req: SessionRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    if (!isDatabaseConfigured()) {
+      next();
+      return;
+    }
+    void requireSession(req, res, next);
+  };
+
+  app.post('/api/ai/summarize', protectAiRoute, requireSessionIfDbConfigured, async (req, res) => {
     const result = await runSummarize(req.body);
     res.status(result.status).json(result.body);
   });
 
-  app.post('/api/ai/memory-search', requireDatabaseConfigured, protectAiRoute, requireSession, async (req, res) => {
+  app.post('/api/ai/memory-search', protectAiRoute, requireSessionIfDbConfigured, async (req, res) => {
     const result = await runMemorySearch(req.body);
     res.status(result.status).json(result.body);
   });

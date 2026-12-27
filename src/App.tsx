@@ -14,9 +14,17 @@ import {
 } from 'lucide-react';
 import {
   clearAllLocalData,
+  createLocalActionItem,
+  deleteLocalActionItem,
+  deleteLocalMeetingAndItems,
+  getLocalProfile,
+  importLocalBackup,
   listLocalActionItems,
   listLocalMeetings,
   LOCAL_UID,
+  saveLocalMeetingWithItems,
+  updateLocalActionItem,
+  updateLocalProfile,
 } from './lib/localStore';
 import {
   createCloudActionItem,
@@ -65,7 +73,7 @@ const NAV_ITEMS: Array<{ id: AppPage; label: string; icon: typeof LayoutDashboar
 const EMPTY_PROFILE: UserProfile = {
   uid: '',
   displayName: 'Personal Workspace',
-  email: 'Private anonymous cloud workspace',
+  email: 'Private anonymous workspace',
   roleTitle: '',
   organization: '',
   aiConsentAcknowledged: false,
@@ -79,6 +87,7 @@ function shortSessionId(uid: string): string {
 
 function SmartRecapApp() {
   const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
+  const [storageMode, setStorageMode] = useState<'cloud' | 'local'>('cloud');
   const [page, setPage] = useState<AppPage>('dashboard');
   const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -93,7 +102,14 @@ function SmartRecapApp() {
   const [legacyBrowserCount, setLegacyBrowserCount] = useState(0);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
 
-  const loadWorkspace = useCallback(async () => {
+  const loadLocalWorkspace = useCallback(() => {
+    setProfile(getLocalProfile());
+    setMeetings(listLocalMeetings());
+    setActionItems(listLocalActionItems());
+    setLegacyBrowserCount(0);
+  }, []);
+
+  const loadCloudWorkspace = useCallback(async () => {
     const workspace = await fetchWorkspaceData();
     setProfile(workspace.profile);
     setMeetings(workspace.meetings);
@@ -111,9 +127,16 @@ function SmartRecapApp() {
     setDataError('');
     try {
       const session = await initAnonymousSession();
-      setProfile(session.profile);
-      setSessionReady(true);
-      await loadWorkspace();
+      if (session.mode === 'cloud') {
+        setStorageMode('cloud');
+        setProfile(session.profile);
+        setSessionReady(true);
+        await loadCloudWorkspace();
+      } else {
+        setStorageMode('local');
+        loadLocalWorkspace();
+        setSessionReady(true);
+      }
     } catch (err) {
       setSessionReady(false);
       setDataError(
@@ -122,7 +145,7 @@ function SmartRecapApp() {
     } finally {
       setLoading(false);
     }
-  }, [loadWorkspace]);
+  }, [loadCloudWorkspace, loadLocalWorkspace]);
 
   useEffect(() => {
     bootstrapSession();
@@ -132,14 +155,18 @@ function SmartRecapApp() {
   }, [bootstrapSession]);
 
   const handleRefresh = useCallback(async () => {
+    setDataError('');
+    if (storageMode === 'local') {
+      loadLocalWorkspace();
+      return;
+    }
     try {
-      setDataError('');
-      await loadWorkspace();
+      await loadCloudWorkspace();
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to refresh cloud workspace.');
       throw err;
     }
-  }, [loadWorkspace]);
+  }, [loadCloudWorkspace, loadLocalWorkspace, storageMode]);
 
   const handleMigrateLegacy = async () => {
     setMigratingLegacy(true);
@@ -157,7 +184,7 @@ function SmartRecapApp() {
       await importCloudBackup(backup);
       clearAllLocalData();
       setLegacyBrowserCount(0);
-      await loadWorkspace();
+      await loadCloudWorkspace();
     } catch (err) {
       setDataError(err instanceof Error ? err.message : 'Unable to import previous browser meetings.');
     } finally {
@@ -167,16 +194,24 @@ function SmartRecapApp() {
 
   const handleSaveMeeting = useCallback(
     async (meeting: MeetingRecord, draftItems: ActionItemDraft[], existingItemIds: string[] = []) => {
+      if (storageMode === 'local') {
+        saveLocalMeetingWithItems(meeting, draftItems, existingItemIds);
+        return;
+      }
       await saveCloudMeetingWithItems(meeting, draftItems, existingItemIds);
     },
-    []
+    [storageMode]
   );
 
   const handleDeleteMeeting = useCallback(
-    async (meetingId: string, _linkedItemIds: string[]) => {
+    async (meetingId: string, linkedItemIds: string[]) => {
+      if (storageMode === 'local') {
+        deleteLocalMeetingAndItems(meetingId, linkedItemIds);
+        return;
+      }
       await deleteCloudMeeting(meetingId);
     },
-    []
+    [storageMode]
   );
 
   const handleCreateTask = useCallback(
@@ -190,9 +225,13 @@ function SmartRecapApp() {
       priority: ActionPriority;
       status: ActionStatus;
     }) => {
+      if (storageMode === 'local') {
+        createLocalActionItem(item);
+        return;
+      }
       await createCloudActionItem(item);
     },
-    []
+    [storageMode]
   );
 
   const handleUpdateTask = useCallback(
@@ -200,43 +239,78 @@ function SmartRecapApp() {
       itemId: string,
       updates: Partial<Pick<ActionItemRecord, 'description' | 'assignee' | 'deadline' | 'priority' | 'status' | 'evidenceQuote'>>
     ) => {
+      if (storageMode === 'local') {
+        updateLocalActionItem(itemId, updates);
+        return;
+      }
       await updateCloudActionItem(itemId, updates);
     },
-    []
+    [storageMode]
   );
 
-  const handleDeleteTask = useCallback(async (itemId: string) => {
-    await deleteCloudActionItem(itemId);
-  }, []);
+  const handleDeleteTask = useCallback(
+    async (itemId: string) => {
+      if (storageMode === 'local') {
+        deleteLocalActionItem(itemId);
+        return;
+      }
+      await deleteCloudActionItem(itemId);
+    },
+    [storageMode]
+  );
 
-  const handleImportBackup = useCallback(async (backup: SmartRecapBackup) => {
-    return importCloudBackup(backup);
-  }, []);
+  const handleImportBackup = useCallback(
+    async (backup: SmartRecapBackup) => {
+      if (storageMode === 'local') {
+        return importLocalBackup(backup);
+      }
+      return importCloudBackup(backup);
+    },
+    [storageMode]
+  );
 
   const handleUpdateProfile = useCallback(
     async (
       updates: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'organization' | 'aiConsentAcknowledged'>>
     ) => {
+      if (storageMode === 'local') {
+        const updated = updateLocalProfile(updates);
+        setProfile(updated);
+        return;
+      }
       const updated = await updateCloudProfile(updates);
       setProfile(updated);
     },
-    []
+    [storageMode]
   );
 
   const handleDeleteAllData = useCallback(async () => {
+    if (storageMode === 'local') {
+      clearAllLocalData();
+      try {
+        localStorage.removeItem(`smartrecap_draft_${profile.uid}`);
+      } catch {
+        // Ignore storage errors
+      }
+      setSelectedMeetingId(null);
+      setPage('dashboard');
+      loadLocalWorkspace();
+      return;
+    }
+
     await deleteAllCloudData();
     try {
       localStorage.removeItem(`smartrecap_draft_${profile.uid}`);
       localStorage.removeItem(`smartrecap_draft_${LOCAL_UID}`);
     } catch {
-      // Ignore storage access errors
+      // Ignore storage errors
     }
     setMeetings([]);
     setActionItems([]);
     setSelectedMeetingId(null);
     setPage('dashboard');
     await bootstrapSession();
-  }, [bootstrapSession, profile.uid]);
+  }, [bootstrapSession, loadLocalWorkspace, profile.uid, storageMode]);
 
   const handleOpenMeeting = (meetingId: string) => {
     setSelectedMeetingId(meetingId);
@@ -255,6 +329,11 @@ function SmartRecapApp() {
   const selectedMeetingTasks = selectedMeeting
     ? actionItems.filter((t) => t.meetingId === selectedMeeting.id)
     : [];
+
+  const sidebarCaption =
+    storageMode === 'cloud'
+      ? shortSessionId(profile.uid)
+      : 'Saved privately in browser';
 
   return (
     <div className="min-h-screen bg-[#FAF9F7] text-[#0F172A] flex">
@@ -298,8 +377,8 @@ function SmartRecapApp() {
             <p className="text-xs font-medium text-white truncate">
               {profile.displayName || 'Personal Workspace'}
             </p>
-            <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
-              {shortSessionId(profile.uid)}
+            <p className={`text-[11px] text-slate-400 truncate mt-0.5 ${storageMode === 'cloud' ? 'font-mono' : ''}`}>
+              {sidebarCaption}
             </p>
           </div>
         </div>
@@ -349,8 +428,8 @@ function SmartRecapApp() {
               <p className="text-xs font-medium text-white truncate">
                 {profile.displayName || 'Personal Workspace'}
               </p>
-              <p className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
-                {shortSessionId(profile.uid)}
+              <p className={`text-[11px] text-slate-400 truncate mt-0.5 ${storageMode === 'cloud' ? 'font-mono' : ''}`}>
+                {sidebarCaption}
               </p>
             </div>
           </aside>
@@ -398,7 +477,7 @@ function SmartRecapApp() {
             </div>
           )}
 
-          {legacyBrowserCount > 0 && sessionReady && page === 'dashboard' && (
+          {storageMode === 'cloud' && legacyBrowserCount > 0 && sessionReady && page === 'dashboard' && (
             <div className="mb-6 p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-indigo-950">
               <p>
                 Found <strong>{legacyBrowserCount}</strong> meeting(s) previously stored in this browser. Move them into your private cloud workspace?
@@ -524,6 +603,7 @@ function SmartRecapApp() {
               meetings={meetings}
               actionItems={actionItems}
               serverHealth={serverHealth}
+              storageMode={storageMode}
               onUpdateProfile={handleUpdateProfile}
               onDeleteMeeting={handleDeleteMeeting}
               onDeleteAllData={handleDeleteAllData}

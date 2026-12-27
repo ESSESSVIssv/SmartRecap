@@ -14,6 +14,7 @@ interface SettingsPageProps {
   meetings: MeetingRecord[];
   actionItems: ActionItemRecord[];
   serverHealth: ServerHealth | null;
+  storageMode: 'cloud' | 'local';
   onUpdateProfile: (
     updates: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'organization' | 'aiConsentAcknowledged'>>
   ) => Promise<void>;
@@ -27,6 +28,7 @@ export function SettingsPage({
   meetings,
   actionItems,
   serverHealth,
+  storageMode,
   onUpdateProfile,
   onDeleteMeeting,
   onDeleteAllData,
@@ -200,13 +202,17 @@ export function SettingsPage({
           <div className="py-2.5 flex items-center justify-between gap-4">
             <span className="text-slate-600">Active storage</span>
             <span className="text-slate-900 font-semibold">
-              {serverHealth?.storage || 'PostgreSQL (Cloud SQL)'}
+              {storageMode === 'cloud'
+                ? serverHealth?.storage || 'PostgreSQL (Cloud SQL)'
+                : 'Browser Local Storage (no cloud database on this server)'}
             </span>
           </div>
           <div className="py-2.5 flex items-center justify-between gap-4">
             <span className="text-slate-600">Session model</span>
             <span className="text-slate-900 font-medium">
-              Private anonymous HttpOnly cookie (no login)
+              {storageMode === 'cloud'
+                ? 'Private anonymous HttpOnly cookie (no login)'
+                : 'Private anonymous browser workspace (no login)'}
             </span>
           </div>
           <div className="py-2.5 flex items-center justify-between gap-4">
@@ -229,19 +235,36 @@ export function SettingsPage({
           </div>
           <div className="py-2.5 flex items-center justify-between gap-4">
             <span className="text-slate-600">Security controls</span>
-            <span className="text-slate-900 font-medium">Per-user isolation, same-origin CSRF check &amp; rate limit</span>
+            <span className="text-slate-900 font-medium">
+              {storageMode === 'cloud'
+                ? 'Per-user isolation, same-origin CSRF check & rate limit'
+                : 'Same-origin CSRF check, rate limit & explicit AI consent'}
+            </span>
           </div>
         </div>
 
         <div className="pt-2 space-y-2 text-xs text-slate-600 leading-relaxed">
+          {storageMode === 'cloud' ? (
+            <>
+              <p>
+                <strong>Where your data lives:</strong> Your saved meetings, summaries, decisions, action items, deadlines, and workspace profile are stored in a persistent PostgreSQL cloud database scoped strictly to your private anonymous session cookie. Other visitors cannot read or modify your records. Unsaved form drafts in Create Meeting are temporarily cached in your browser&apos;s <span className="font-mono">localStorage</span> for refresh recovery.
+              </p>
+              <p>
+                <strong>Important session note:</strong> Because there is no email login or password, clearing site cookies will unlink this browser from your previous anonymous workspace. Download a JSON backup periodically under <strong>Reports &amp; Export</strong> so you can always restore or move your records.
+              </p>
+            </>
+          ) : (
+            <>
+              <p>
+                <strong>Where your data lives:</strong> This deployment does not have a cloud PostgreSQL database connected, so your meetings, decisions, action items, profile, and drafts are stored privately inside this browser&apos;s <span className="font-mono">localStorage</span>. Nothing leaves your browser except meeting text you explicitly consent to analyze with Gemini AI.
+              </p>
+              <p>
+                <strong>Enable cloud sync (optional):</strong> To switch this server to persistent cloud storage, configure <span className="font-mono">SQL_HOST</span>, <span className="font-mono">SQL_USER</span>, <span className="font-mono">SQL_PASSWORD</span>, <span className="font-mono">SQL_DB_NAME</span>, and <span className="font-mono">SQL_SSL=true</span> in your deployment environment variables. Existing browser meetings can then be imported automatically.
+              </p>
+            </>
+          )}
           <p>
-            <strong>Where your data lives:</strong> Your saved meetings, summaries, decisions, action items, deadlines, and workspace profile are stored in a persistent PostgreSQL cloud database scoped strictly to your private anonymous session cookie. Other visitors cannot read or modify your records. Unsaved form drafts in Create Meeting are temporarily cached in your browser&apos;s <span className="font-mono">localStorage</span> for refresh recovery.
-          </p>
-          <p>
-            <strong>Important session note:</strong> Because there is no email login or password, clearing site cookies will unlink this browser from your previous anonymous workspace. Download a JSON backup periodically under <strong>Reports &amp; Export</strong> so you can always restore or move your records.
-          </p>
-          <p>
-            <strong>AI processing &amp; safety:</strong> Your Gemini API key and database credentials stay strictly on the server. Mutating and AI routes enforce same-origin checks, a custom request header, per-IP rate limiting, explicit AI consent, and stateless processing (<span className="font-mono">store: false</span>).
+            <strong>AI processing &amp; safety:</strong> Your Gemini API key and any database credentials stay strictly on the server. Mutating and AI routes enforce same-origin checks, a custom request header, per-IP rate limiting, explicit AI consent, and stateless processing (<span className="font-mono">store: false</span>).
           </p>
         </div>
       </section>
@@ -314,7 +337,9 @@ export function SettingsPage({
             Clear all workspace data
           </h2>
           <p className="text-xs text-slate-600 mt-1">
-            Permanently deletes your anonymous cloud session, all saved meetings, decisions, action items, and browser drafts. A brand-new empty workspace will be created afterwards. This action cannot be reversed.
+            {storageMode === 'cloud'
+              ? 'Permanently deletes your anonymous cloud session, all saved meetings, decisions, action items, and browser drafts. A brand-new empty workspace will be created afterwards. This action cannot be reversed.'
+              : 'Permanently erases all meetings, decisions, action items, profile settings, and drafts stored in this browser. A fresh empty workspace will be created afterwards. This action cannot be reversed.'}
           </p>
         </div>
 

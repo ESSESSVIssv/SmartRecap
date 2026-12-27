@@ -1,6 +1,6 @@
 import {
-  ensureDbOrRespond,
   getOrCreateSession,
+  isDatabaseConfigured,
   setNoStore,
   toPublicProfile,
   type VercelApiRequest,
@@ -13,10 +13,19 @@ export default async function handler(req: VercelApiRequest, res: NodeApiRespons
     res.status(405).json({ error: 'Method not allowed.' });
     return;
   }
-  if (!ensureDbOrRespond(res)) return;
+  if (!isDatabaseConfigured()) {
+    res.status(200).json({
+      mode: 'local',
+      userId: null,
+      profile: null,
+      isNew: false,
+    });
+    return;
+  }
   try {
     const { user, isNew } = await getOrCreateSession(req, res);
     res.status(200).json({
+      mode: 'cloud',
       userId: user.id,
       profile: toPublicProfile(user),
       isNew,

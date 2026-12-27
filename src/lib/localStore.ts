@@ -19,6 +19,13 @@ const LOCAL_MEETINGS_KEY = 'smartrecap_local_v1_meetings';
 const LOCAL_TASKS_KEY = 'smartrecap_local_v1_tasks';
 export const LOCAL_UID = 'local_workspace';
 
+function createLocalAnonymousId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `anon_local_${crypto.randomUUID().replace(/-/g, '')}`;
+  }
+  return `anon_local_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function readJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -35,13 +42,23 @@ function writeJson<T>(key: string, value: T): void {
 
 export function getLocalProfile(): UserProfile {
   const existing = readJson<UserProfile | null>(LOCAL_PROFILE_KEY, null);
-  if (existing && existing.uid === LOCAL_UID) {
+  if (existing && typeof existing.uid === 'string' && existing.uid.length > 0) {
+    const uid = existing.uid === LOCAL_UID ? createLocalAnonymousId() : existing.uid;
+    if (uid !== existing.uid) {
+      const upgraded: UserProfile = {
+        ...existing,
+        uid,
+        email: 'Private browser workspace',
+      };
+      writeJson(LOCAL_PROFILE_KEY, upgraded);
+      return upgraded;
+    }
     return existing;
   }
   const fresh: UserProfile = {
-    uid: LOCAL_UID,
+    uid: createLocalAnonymousId(),
     displayName: 'Personal Workspace',
-    email: 'Stored in this browser',
+    email: 'Private browser workspace',
     roleTitle: '',
     organization: '',
     aiConsentAcknowledged: false,

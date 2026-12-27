@@ -18,11 +18,16 @@ async function readErrorMessage(resp: Response, fallback: string): Promise<strin
   return data.error || `${fallback} (HTTP ${resp.status}).`;
 }
 
-export interface SessionPayload {
-  userId: string;
-  profile: UserProfile;
-  isNew: boolean;
-}
+export type SessionPayload =
+  | {
+      mode: 'cloud';
+      userId: string;
+      profile: UserProfile;
+      isNew: boolean;
+    }
+  | {
+      mode: 'local';
+    };
 
 export interface WorkspacePayload {
   profile: UserProfile;
@@ -36,10 +41,27 @@ export async function initAnonymousSession(): Promise<SessionPayload> {
     credentials: 'include',
     cache: 'no-store',
   });
+  if (resp.status === 404 || resp.status === 503) {
+    return { mode: 'local' };
+  }
   if (!resp.ok) {
     throw new Error(await readErrorMessage(resp, 'Unable to initialize private workspace session'));
   }
-  return resp.json() as Promise<SessionPayload>;
+  const data = (await resp.json().catch(() => ({}))) as {
+    mode?: string;
+    userId?: string;
+    profile?: UserProfile;
+    isNew?: boolean;
+  };
+  if (data.mode === 'local' || !data.userId || !data.profile) {
+    return { mode: 'local' };
+  }
+  return {
+    mode: 'cloud',
+    userId: data.userId,
+    profile: data.profile,
+    isNew: Boolean(data.isNew),
+  };
 }
 
 export async function fetchWorkspaceData(): Promise<WorkspacePayload> {
