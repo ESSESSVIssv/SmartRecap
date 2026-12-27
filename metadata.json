@@ -1,0 +1,6 @@
+{
+  "name": "SmartRecap",
+  "description": "AI-powered meeting memory platform to capture conversations, review structured decisions, track action items, and search meeting history.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

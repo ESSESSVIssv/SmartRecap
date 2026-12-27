@@ -1,0 +1,264 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptionalNumberRange(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidDecisionList(listVal, maxItems) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'roleTitle', 'organization',
+          'aiConsentAcknowledged', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        isOptionalString(data, 'roleTitle', 120) &&
+        isOptionalString(data, 'organization', 120) &&
+        isOptionalBool(data, 'aiConsentAcknowledged') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMeetingCategory(cat) {
+      return cat in ['Team Sync', 'Product', 'Planning', 'Client', 'Research', 'Study Group', '1-on-1', 'Other'];
+    }
+
+    function isValidMeetingSource(src) {
+      return src in ['recording', 'paste', 'upload', 'manual'];
+    }
+
+    function isValidMeetingStatus(status) {
+      return status in ['Draft', 'Processing', 'Failed', 'Saved'];
+    }
+
+    function isValidMeeting(data, userId, meetingId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'dateTime', 'participants',
+          'category', 'sourceType', 'status', 'aiConsentGranted',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'dateTime', 'participants',
+          'category', 'description', 'transcript', 'sourceType',
+          'recordingDurationSec', 'status', 'aiConsentGranted',
+          'aiConsentAt', 'aiError', 'executiveSummary',
+          'detailedSummary', 'keyDiscussionPoints', 'decisions',
+          'unresolvedQuestions', 'risksAndBlockers', 'importantFollowUps',
+          'approvedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == meetingId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.dateTime is string && data.dateTime.size() >= 1 && data.dateTime.size() <= 64 &&
+        isValidStringList(data.participants, 50) &&
+        data.category is string && data.category.size() <= 40 && isValidMeetingCategory(data.category) &&
+        isOptionalString(data, 'description', 2000) &&
+        isOptionalString(data, 'transcript', 120000) &&
+        data.sourceType is string && data.sourceType.size() <= 20 && isValidMeetingSource(data.sourceType) &&
+        isOptionalNumberRange(data, 'recordingDurationSec', 0, 36000) &&
+        data.status is string && data.status.size() <= 20 && isValidMeetingStatus(data.status) &&
+        data.aiConsentGranted is bool &&
+        isOptionalString(data, 'aiConsentAt', 64) &&
+        isOptionalString(data, 'aiError', 1000) &&
+        isOptionalString(data, 'executiveSummary', 5000) &&
+        isOptionalString(data, 'detailedSummary', 15000) &&
+        (!('keyDiscussionPoints' in data) || isValidStringList(data.keyDiscussionPoints, 100)) &&
+        (!('decisions' in data) || isValidDecisionList(data.decisions, 100)) &&
+        (!('unresolvedQuestions' in data) || isValidStringList(data.unresolvedQuestions, 100)) &&
+        (!('risksAndBlockers' in data) || isValidStringList(data.risksAndBlockers, 100)) &&
+        (!('importantFollowUps' in data) || isValidStringList(data.importantFollowUps, 100)) &&
+        isOptionalString(data, 'approvedAt', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActionItem(data, userId, itemId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'meetingId', 'meetingTitle', 'meetingDate',
+          'description', 'assignee', 'deadline', 'priority', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'meetingId', 'meetingTitle', 'meetingDate',
+          'description', 'assignee', 'deadline', 'priority', 'status',
+          'evidenceQuote', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == itemId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.meetingId) &&
+        data.meetingTitle is string && data.meetingTitle.size() >= 1 && data.meetingTitle.size() <= 200 &&
+        data.meetingDate is string && data.meetingDate.size() >= 1 && data.meetingDate.size() <= 64 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
+        data.assignee is string && data.assignee.size() <= 150 &&
+        data.deadline is string && data.deadline.size() <= 64 &&
+        data.priority is string && data.priority in ['Low', 'Medium', 'High'] &&
+        data.status is string && data.status in ['Pending', 'In Progress', 'Completed'] &&
+        isOptionalString(data, 'evidenceQuote', 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- User Profile (PII isolated strictly to owner) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'roleTitle', 'organization', 'aiConsentAcknowledged', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // --- User Meetings ---
+      match /meetings/{meetingId} {
+        allow get: if isValidId(userId) && isValidId(meetingId) && isOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(meetingId) &&
+          isValidMeeting(incoming(), userId, meetingId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(meetingId) &&
+          isValidMeeting(incoming(), userId, meetingId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'dateTime', 'participants', 'category', 'description',
+            'transcript', 'sourceType', 'recordingDurationSec', 'status',
+            'aiConsentGranted', 'aiConsentAt', 'aiError', 'executiveSummary',
+            'detailedSummary', 'keyDiscussionPoints', 'decisions',
+            'unresolvedQuestions', 'risksAndBlockers', 'importantFollowUps',
+            'approvedAt', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(meetingId) &&
+          existing().ownerId == request.auth.uid;
+      }
+
+      // --- User Action Items ---
+      match /actionItems/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidActionItem(incoming(), userId, itemId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)/meetings/$(incoming().meetingId));
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          isValidActionItem(incoming(), userId, itemId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().meetingId == existing().meetingId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Status transition
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            // Action: Edit task fields
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'description', 'assignee', 'deadline', 'priority',
+              'status', 'meetingTitle', 'meetingDate', 'evidenceQuote', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(itemId) &&
+          existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

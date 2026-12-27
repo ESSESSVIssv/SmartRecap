@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and workspace preferences strictly isolated to the owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "roleTitle": { "type": "string", "maxLength": 120 },
+        "organization": { "type": "string", "maxLength": 120 },
+        "aiConsentAcknowledged": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "Structured meeting memory record belonging strictly to one user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "dateTime": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "participants": { "type": "array" },
+        "category": { "type": "string", "enum": ["Team Sync", "Product", "Planning", "Client", "Research", "Study Group", "1-on-1", "Other"], "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "transcript": { "type": "string", "maxLength": 120000 },
+        "sourceType": { "type": "string", "enum": ["recording", "paste", "upload", "manual"] },
+        "recordingDurationSec": { "type": "number" },
+        "status": { "type": "string", "enum": ["Draft", "Processing", "Failed", "Saved"] },
+        "aiConsentGranted": { "type": "boolean" },
+        "aiConsentAt": { "type": "string", "maxLength": 64 },
+        "aiError": { "type": "string", "maxLength": 1000 },
+        "executiveSummary": { "type": "string", "maxLength": 5000 },
+        "detailedSummary": { "type": "string", "maxLength": 15000 },
+        "keyDiscussionPoints": { "type": "array" },
+        "decisions": { "type": "array" },
+        "unresolvedQuestions": { "type": "array" },
+        "risksAndBlockers": { "type": "array" },
+        "importantFollowUps": { "type": "array" },
+        "approvedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "dateTime", "participants", "category", "sourceType", "status", "aiConsentGranted", "createdAt", "updatedAt"]
+    },
+    "ActionItem": {
+      "title": "ActionItem",
+      "description": "Trackable task extracted from or linked to a specific meeting record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "meetingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "meetingTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "meetingDate": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "assignee": { "type": "string", "maxLength": 150 },
+        "deadline": { "type": "string", "maxLength": 64 },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High"] },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Completed"] },
+        "evidenceQuote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "meetingId", "meetingTitle", "meetingDate", "description", "assignee", "deadline", "priority", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document isolating PII."
+    },
+    "/users/{userId}/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/Meeting" },
+      "description": "User-scoped meeting memory records."
+    },
+    "/users/{userId}/actionItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ActionItem" },
+      "description": "User-scoped action items linked to meetings."
+    }
+  }
+}
