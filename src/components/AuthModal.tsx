@@ -8,8 +8,8 @@ import {
   signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
-import { AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
-import { auth } from '../lib/firebase';
+import { AlertCircle, Check, CheckCircle2, Copy, ExternalLink, Loader2, X } from 'lucide-react';
+import { activeFirebaseProjectId, auth } from '../lib/firebase';
 
 interface AuthModalProps {
   open: boolean;
@@ -79,6 +79,12 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState('');
   const [notice, setNotice] = useState('');
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const consoleAuthUrl = activeFirebaseProjectId
+    ? `https://console.firebase.google.com/project/${activeFirebaseProjectId}/authentication/settings`
+    : 'https://console.firebase.google.com/';
 
   // Keep modal mode synced with the button clicked (Sign In vs Get Started)
   useEffect(() => {
@@ -87,8 +93,20 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
       setError('');
       setErrorCode('');
       setNotice('');
+      setCopiedDomain(false);
     }
   }, [open, initialMode]);
+
+  const handleCopyDomain = async () => {
+    if (!currentHost || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   if (!open) return null;
 
@@ -234,6 +252,32 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
                   >
                     Reset Password
                   </button>
+                </div>
+              )}
+              {errorCode === 'auth/unauthorized-domain' && (
+                <div className="space-y-2 pl-6">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyDomain}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-900 bg-white border border-red-200 rounded-md hover:bg-red-100 cursor-pointer"
+                    >
+                      {copiedDomain ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedDomain ? 'Copied' : `Copy ${currentHost}`}
+                    </button>
+                    <a
+                      href={consoleAuthUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-white bg-[#0F172A] rounded-md hover:bg-[#1E293B]"
+                    >
+                      Open Firebase Settings
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                  <p className="text-[11px] text-red-700 leading-relaxed">
+                    Google Sign-In is blocked by Firebase until <span className="font-mono font-medium">{currentHost}</span> is added in project <span className="font-mono font-medium">{activeFirebaseProjectId}</span> (no <span className="font-mono">https://</span>). You can also sign in with Email &amp; Password below if enabled in Firebase.
+                  </p>
                 </div>
               )}
             </div>

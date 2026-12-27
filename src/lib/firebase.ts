@@ -16,6 +16,8 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 
+export const activeFirebaseProjectId = firebaseConfig.projectId;
+
 // Pass firestoreDatabaseId explicitly to target the provisioned Enterprise database.
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
