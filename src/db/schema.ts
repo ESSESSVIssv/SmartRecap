@@ -25,6 +25,16 @@ export const anonymousUsers = pgTable('anonymous_users', {
   lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
 });
 
+export const localAccounts = pgTable('local_accounts', {
+  email: text('email').primaryKey(), // Normalized lowercased email or username
+  userId: text('user_id')
+    .notNull()
+    .unique()
+    .references(() => anonymousUsers.id, { onDelete: 'cascade' }),
+  passwordHash: text('password_hash').notNull(), // scrypt$<saltHex>$<hashHex>
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const meetings = pgTable(
   'meetings',
   {

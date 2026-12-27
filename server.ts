@@ -19,6 +19,9 @@ import {
   importWorkspaceBackup,
   listWorkspaceActionItems,
   listWorkspaceMeetings,
+  loginLocalAccount,
+  logoutLocalAccount,
+  registerLocalAccount,
   updateSessionProfile,
   updateWorkspaceActionItem,
   upsertMeetingWithActionItems,
@@ -95,7 +98,9 @@ function toPublicProfile(user: SessionUser) {
   return {
     uid: user.id,
     displayName: user.displayName,
-    email: 'Private anonymous cloud workspace',
+    email: user.accountEmail || 'Private anonymous workspace',
+    accountEmail: user.accountEmail || '',
+    isRegistered: Boolean(user.isRegistered),
     roleTitle: user.roleTitle,
     organization: user.organization,
     aiConsentAcknowledged: user.aiConsentAcknowledged,
@@ -136,6 +141,7 @@ function protectMutation(bucket: 'ai' | 'data', maxRequests: number, errorLabel:
 }
 
 const protectAiRoute = protectMutation('ai', 20, 'AI');
+const protectAuthRoute = protectMutation('data', 20, 'authentication');
 const protectDataMutation = protectMutation('data', 120, 'workspace');
 
 async function requireSession(
@@ -218,6 +224,73 @@ async function startServer() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to initialize workspace session.';
       res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/auth/register', requireDatabaseConfigured, protectAuthRoute, async (req, res) => {
+    try {
+      const cookies = parseCookies(req.headers.cookie);
+      const existingToken = cookies[SESSION_COOKIE_NAME] || '';
+      const existingUser = existingToken ? await findSessionUserByToken(existingToken) : null;
+      const body = (req.body || {}) as Record<string, unknown>;
+      const { user, rawToken } = await registerLocalAccount({
+        currentSessionUserId: existingUser?.id || null,
+        email: body.email,
+        password: body.password,
+        displayName: body.displayName,
+      });
+      setSessionCookie(req, res, rawToken);
+      res.status(201).json({ userId: user.id, profile: toPublicProfile(user) });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Unable to create account.';
+      if (raw.startsWith('VALIDATION:')) {
+        res.status(400).json({ error: raw.slice('VALIDATION:'.length) });
+        return;
+      }
+      if (raw.startsWith('CONFLICT:')) {
+        res.status(409).json({ error: raw.slice('CONFLICT:'.length) });
+        return;
+      }
+      res.status(500).json({ error: raw });
+    }
+  });
+
+  app.post('/api/auth/login', requireDatabaseConfigured, protectAuthRoute, async (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const { user, rawToken } = await loginLocalAccount({
+        email: body.email,
+        password: body.password,
+      });
+      setSessionCookie(req, res, rawToken);
+      res.status(200).json({ userId: user.id, profile: toPublicProfile(user) });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Unable to sign in.';
+      if (raw.startsWith('AUTH:')) {
+        res.status(401).json({ error: raw.slice('AUTH:'.length) });
+        return;
+      }
+      res.status(500).json({ error: raw });
+    }
+  });
+
+  app.post('/api/auth/logout', requireDatabaseConfigured, protectAuthRoute, async (req, res) => {
+    try {
+      const cookies = parseCookies(req.headers.cookie);
+      const existingToken = cookies[SESSION_COOKIE_NAME] || '';
+      if (existingToken) {
+        const existingUser = await findSessionUserByToken(existingToken);
+        if (existingUser) {
+          await logoutLocalAccount(existingUser.id);
+        }
+      }
+      // Seamlessly open a fresh empty guest workspace so the app remains usable immediately
+      const { user, rawToken } = await createAnonymousSession();
+      setSessionCookie(req, res, rawToken);
+      res.status(200).json({ ok: true, userId: user.id, profile: toPublicProfile(user) });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Unable to log out.';
+      res.status(500).json({ error: raw });
     }
   });
 

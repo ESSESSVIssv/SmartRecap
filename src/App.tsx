@@ -7,6 +7,8 @@ import {
   FolderOpen,
   LayoutDashboard,
   Loader2,
+  LogIn,
+  LogOut,
   Menu,
   Search,
   Settings,
@@ -19,9 +21,14 @@ import {
   deleteLocalMeetingAndItems,
   getLocalProfile,
   importLocalBackup,
+  listLegacyGuestActionItems,
+  listLegacyGuestMeetings,
   listLocalActionItems,
   listLocalMeetings,
   LOCAL_UID,
+  loginLocalBrowserAccount,
+  logoutLocalBrowserAccount,
+  registerLocalBrowserAccount,
   saveLocalMeetingWithItems,
   updateLocalActionItem,
   updateLocalProfile,
@@ -34,6 +41,9 @@ import {
   fetchWorkspaceData,
   importCloudBackup,
   initAnonymousSession,
+  loginCloudAccount,
+  logoutCloudAccount,
+  registerCloudAccount,
   saveCloudMeetingWithItems,
   updateCloudActionItem,
   updateCloudProfile,
@@ -51,6 +61,7 @@ import type {
   UserProfile,
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { AccountModal } from './components/AccountModal';
 import { DashboardPage } from './pages/DashboardPage';
 import { CapturePage } from './pages/CapturePage';
 import { LibraryPage } from './pages/LibraryPage';
@@ -102,6 +113,10 @@ function SmartRecapApp() {
   const [legacyBrowserCount, setLegacyBrowserCount] = useState(0);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
 
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountModalTab, setAccountModalTab] = useState<'login' | 'register'>('login');
+  const [loggingOut, setLoggingOut] = useState(false);
+
   const loadLocalWorkspace = useCallback(() => {
     setProfile(getLocalProfile());
     setMeetings(listLocalMeetings());
@@ -115,7 +130,7 @@ function SmartRecapApp() {
     setMeetings(workspace.meetings);
     setActionItems(workspace.actionItems);
     if (workspace.meetings.length === 0) {
-      const legacyMeetings = listLocalMeetings();
+      const legacyMeetings = listLegacyGuestMeetings();
       setLegacyBrowserCount(legacyMeetings.length);
     } else {
       setLegacyBrowserCount(0);
@@ -172,8 +187,8 @@ function SmartRecapApp() {
     setMigratingLegacy(true);
     setDataError('');
     try {
-      const legacyMeetings = listLocalMeetings();
-      const legacyTasks = listLocalActionItems();
+      const legacyMeetings = listLegacyGuestMeetings();
+      const legacyTasks = listLegacyGuestActionItems();
       const backup: SmartRecapBackup = {
         app: 'SmartRecap',
         version: 1,
@@ -312,6 +327,71 @@ function SmartRecapApp() {
     await bootstrapSession();
   }, [bootstrapSession, loadLocalWorkspace, profile.uid, storageMode]);
 
+  const handleOpenAccountModal = (tab: 'login' | 'register' = 'login') => {
+    setAccountModalTab(tab);
+    setAccountModalOpen(true);
+    setMobileMenuOpen(false);
+  };
+
+  const handleLogin = useCallback(
+    async (input: { email: string; password: string }) => {
+      setDataError('');
+      if (storageMode === 'local') {
+        const nextProfile = await loginLocalBrowserAccount(input);
+        setProfile(nextProfile);
+        setSelectedMeetingId(null);
+        setPage('dashboard');
+        loadLocalWorkspace();
+        return;
+      }
+      const res = await loginCloudAccount(input);
+      setProfile(res.profile);
+      setSelectedMeetingId(null);
+      setPage('dashboard');
+      await loadCloudWorkspace();
+    },
+    [loadCloudWorkspace, loadLocalWorkspace, storageMode]
+  );
+
+  const handleRegister = useCallback(
+    async (input: { email: string; password: string; displayName: string }) => {
+      setDataError('');
+      if (storageMode === 'local') {
+        const nextProfile = await registerLocalBrowserAccount(input);
+        setProfile(nextProfile);
+        loadLocalWorkspace();
+        return;
+      }
+      const res = await registerCloudAccount(input);
+      setProfile(res.profile);
+      await loadCloudWorkspace();
+    },
+    [loadCloudWorkspace, loadLocalWorkspace, storageMode]
+  );
+
+  const handleLogout = useCallback(async () => {
+    setLoggingOut(true);
+    setDataError('');
+    try {
+      setSelectedMeetingId(null);
+      setPage('dashboard');
+      setMobileMenuOpen(false);
+      if (storageMode === 'local') {
+        logoutLocalBrowserAccount();
+        loadLocalWorkspace();
+        return;
+      }
+      const res = await logoutCloudAccount();
+      setProfile(res.profile);
+      await loadCloudWorkspace();
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Unable to log out.');
+      throw err;
+    } finally {
+      setLoggingOut(false);
+    }
+  }, [loadCloudWorkspace, loadLocalWorkspace, storageMode]);
+
   const handleOpenMeeting = (meetingId: string) => {
     setSelectedMeetingId(meetingId);
     setPage('meeting-detail');
@@ -330,8 +410,9 @@ function SmartRecapApp() {
     ? actionItems.filter((t) => t.meetingId === selectedMeeting.id)
     : [];
 
-  const sidebarCaption =
-    storageMode === 'cloud'
+  const sidebarCaption = profile.isRegistered && profile.accountEmail
+    ? profile.accountEmail
+    : storageMode === 'cloud'
       ? shortSessionId(profile.uid)
       : 'Saved privately in browser';
 
@@ -372,15 +453,35 @@ function SmartRecapApp() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-800">
+        <div className="p-4 border-t border-slate-800 space-y-2.5">
           <div className="px-2">
             <p className="text-xs font-medium text-white truncate">
               {profile.displayName || 'Personal Workspace'}
             </p>
-            <p className={`text-[11px] text-slate-400 truncate mt-0.5 ${storageMode === 'cloud' ? 'font-mono' : ''}`}>
+            <p className={`text-[11px] text-slate-400 truncate mt-0.5 ${!profile.isRegistered && storageMode === 'cloud' ? 'font-mono' : ''}`}>
               {sidebarCaption}
             </p>
           </div>
+          {profile.isRegistered ? (
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={handleLogout}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] hover:bg-slate-700 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {loggingOut ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />}
+              Log out
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleOpenAccountModal('login')}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              Sign in / Create account
+            </button>
+          )}
         </div>
       </aside>
 
@@ -424,13 +525,35 @@ function SmartRecapApp() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-800">
-              <p className="text-xs font-medium text-white truncate">
-                {profile.displayName || 'Personal Workspace'}
-              </p>
-              <p className={`text-[11px] text-slate-400 truncate mt-0.5 ${storageMode === 'cloud' ? 'font-mono' : ''}`}>
-                {sidebarCaption}
-              </p>
+            <div className="p-4 border-t border-slate-800 space-y-2.5">
+              <div>
+                <p className="text-xs font-medium text-white truncate">
+                  {profile.displayName || 'Personal Workspace'}
+                </p>
+                <p className={`text-[11px] text-slate-400 truncate mt-0.5 ${!profile.isRegistered && storageMode === 'cloud' ? 'font-mono' : ''}`}>
+                  {sidebarCaption}
+                </p>
+              </div>
+              {profile.isRegistered ? (
+                <button
+                  type="button"
+                  disabled={loggingOut}
+                  onClick={handleLogout}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] rounded-lg cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Log out
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleOpenAccountModal('login')}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] rounded-lg cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Sign in / Create account
+                </button>
+              )}
             </div>
           </aside>
         </div>
@@ -605,6 +728,8 @@ function SmartRecapApp() {
               serverHealth={serverHealth}
               storageMode={storageMode}
               onUpdateProfile={handleUpdateProfile}
+              onOpenAccountModal={handleOpenAccountModal}
+              onLogout={handleLogout}
               onDeleteMeeting={handleDeleteMeeting}
               onDeleteAllData={handleDeleteAllData}
               onRefresh={handleRefresh}
@@ -612,6 +737,17 @@ function SmartRecapApp() {
           )}
         </main>
       </div>
+
+      <AccountModal
+        key={`${accountModalOpen}-${accountModalTab}`}
+        open={accountModalOpen}
+        initialTab={accountModalTab}
+        storageMode={storageMode}
+        hasExistingMeetings={meetings.length > 0}
+        onClose={() => setAccountModalOpen(false)}
+        onLogin={handleLogin}
+        onRegister={handleRegister}
+      />
     </div>
   );
 }

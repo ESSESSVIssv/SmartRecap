@@ -86,6 +86,8 @@ export interface UserProfile {
   uid: string;
   displayName: string;
   email: string;
+  accountEmail?: string;
+  isRegistered?: boolean;
   roleTitle: string;
   organization: string;
   aiConsentAcknowledged: boolean;

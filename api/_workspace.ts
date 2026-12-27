@@ -40,6 +40,16 @@ const anonymousUsers = pgTable('anonymous_users', {
   lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
 });
 
+const localAccounts = pgTable('local_accounts', {
+  email: text('email').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .unique()
+    .references(() => anonymousUsers.id, { onDelete: 'cascade' }),
+  passwordHash: text('password_hash').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 const meetings = pgTable(
   'meetings',
   {
@@ -99,7 +109,7 @@ const actionItems = pgTable(
   ]
 );
 
-const schema = { anonymousUsers, meetings, actionItems };
+const schema = { anonymousUsers, localAccounts, meetings, actionItems };
 
 declare global {
   var _srVercelPool: Pool | undefined;
@@ -138,6 +148,8 @@ export interface SessionUser {
   roleTitle: string;
   organization: string;
   aiConsentAcknowledged: boolean;
+  accountEmail?: string | null;
+  isRegistered?: boolean;
   createdAt: Date;
 }
 
@@ -310,7 +322,9 @@ export function toPublicProfile(user: SessionUser) {
   return {
     uid: user.id,
     displayName: user.displayName,
-    email: 'Private anonymous cloud workspace',
+    email: user.accountEmail || 'Private anonymous workspace',
+    accountEmail: user.accountEmail || '',
+    isRegistered: Boolean(user.isRegistered),
     roleTitle: user.roleTitle,
     organization: user.organization,
     aiConsentAcknowledged: user.aiConsentAcknowledged,
@@ -365,12 +379,22 @@ export async function findSessionUserByToken(rawToken: string): Promise<SessionU
     const user = rows[0];
     if (!user) return null;
 
+    const linked = await db
+      .select({ email: localAccounts.email })
+      .from(localAccounts)
+      .where(eq(localAccounts.userId, user.id))
+      .limit(1);
+
     await db
       .update(anonymousUsers)
       .set({ lastSeenAt: new Date() })
       .where(eq(anonymousUsers.id, user.id));
 
-    return user;
+    return {
+      ...user,
+      accountEmail: linked[0]?.email || null,
+      isRegistered: Boolean(linked[0]?.email),
+    };
   } catch (error) {
     console.error('Database session lookup failed:', error);
     throw new Error('Unable to access session storage. Please try again later.', { cause: error });
@@ -855,4 +879,240 @@ export async function deleteAllWorkspaceData(userId: string): Promise<void> {
     console.error('Database account deletion failed:', error);
     throw new Error('Unable to permanently delete workspace data. Please try again later.', { cause: error });
   }
+}
+
+export function ensureSafeAuthOrRespond(req: VercelApiRequest, res: NodeApiResponse): boolean {
+  const guard = verifySafeRequest(req.headers, req.ip || req.socket?.remoteAddress, {
+    bucket: 'auth',
+    maxRequests: 20,
+    errorLabel: 'authentication',
+  });
+  if (!('ok' in guard)) {
+    if (guard.headers && typeof res.setHeader === 'function') {
+      for (const [k, v] of Object.entries(guard.headers)) res.setHeader(k, v);
+    }
+    res.status(guard.status).json(guard.body);
+    return false;
+  }
+  return true;
+}
+
+const ACCOUNT_ID_PATTERN = /^[a-z0-9._@+-]{3,120}$/;
+
+function normalizeAccountIdentifier(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toLowerCase().slice(0, 120);
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+export async function registerLocalAccount(input: {
+  currentSessionUserId?: string | null;
+  email: unknown;
+  password: unknown;
+  displayName?: unknown;
+}): Promise<{ user: SessionUser; rawToken: string }> {
+  const email = normalizeAccountIdentifier(input.email);
+  const password = typeof input.password === 'string' ? input.password : '';
+  const displayName = clamp(input.displayName, MAX_STR.displayName);
+
+  if (!email || !ACCOUNT_ID_PATTERN.test(email)) {
+    throw new Error('VALIDATION:Enter a valid email address or username (3–120 characters, letters, numbers, . _ @ + -).');
+  }
+  if (password.length < 8 || password.length > 128) {
+    throw new Error('VALIDATION:Password must be between 8 and 128 characters.');
+  }
+
+  const db = getDb();
+  const passwordHash = hashPassword(password);
+  const newRawToken = generateSessionToken();
+  const newTokenHash = hashSessionToken(newRawToken);
+
+  try {
+    const existingEmail = await db
+      .select({ email: localAccounts.email })
+      .from(localAccounts)
+      .where(eq(localAccounts.email, email))
+      .limit(1);
+    if (existingEmail[0]) {
+      throw new Error('CONFLICT:An account with that email or username already exists.');
+    }
+
+    let targetUserId = '';
+    if (input.currentSessionUserId) {
+      const alreadyLinked = await db
+        .select({ email: localAccounts.email })
+        .from(localAccounts)
+        .where(eq(localAccounts.userId, input.currentSessionUserId))
+        .limit(1);
+      if (!alreadyLinked[0]) {
+        const ownsRow = await db
+          .select({ id: anonymousUsers.id })
+          .from(anonymousUsers)
+          .where(eq(anonymousUsers.id, input.currentSessionUserId))
+          .limit(1);
+        if (ownsRow[0]) targetUserId = ownsRow[0].id;
+      }
+    }
+
+    const user = await db.transaction(async (tx) => {
+      let row: {
+        id: string;
+        displayName: string;
+        roleTitle: string;
+        organization: string;
+        aiConsentAcknowledged: boolean;
+        createdAt: Date;
+      };
+      if (targetUserId) {
+        const updated = await tx
+          .update(anonymousUsers)
+          .set({ tokenHash: newTokenHash, lastSeenAt: new Date(), ...(displayName ? { displayName } : {}) })
+          .where(eq(anonymousUsers.id, targetUserId))
+          .returning({
+            id: anonymousUsers.id,
+            displayName: anonymousUsers.displayName,
+            roleTitle: anonymousUsers.roleTitle,
+            organization: anonymousUsers.organization,
+            aiConsentAcknowledged: anonymousUsers.aiConsentAcknowledged,
+            createdAt: anonymousUsers.createdAt,
+          });
+        row = updated[0];
+      } else {
+        const id = `anon_${crypto.randomUUID().replace(/-/g, '')}`;
+        const inserted = await tx
+          .insert(anonymousUsers)
+          .values({
+            id,
+            tokenHash: newTokenHash,
+            displayName: displayName || email.split('@')[0] || 'Personal Workspace',
+            roleTitle: '',
+            organization: '',
+            aiConsentAcknowledged: false,
+          })
+          .returning({
+            id: anonymousUsers.id,
+            displayName: anonymousUsers.displayName,
+            roleTitle: anonymousUsers.roleTitle,
+            organization: anonymousUsers.organization,
+            aiConsentAcknowledged: anonymousUsers.aiConsentAcknowledged,
+            createdAt: anonymousUsers.createdAt,
+          });
+        row = inserted[0];
+      }
+      await tx.insert(localAccounts).values({ email, userId: row.id, passwordHash });
+      return row;
+    });
+
+    return { user: { ...user, accountEmail: email, isRegistered: true }, rawToken: newRawToken };
+  } catch (error) {
+    if (error instanceof Error && (error.message.startsWith('VALIDATION:') || error.message.startsWith('CONFLICT:'))) {
+      throw error;
+    }
+    const pgCode = (error as { code?: string; cause?: { code?: string } })?.code ||
+      (error as { cause?: { code?: string } })?.cause?.code;
+    if (pgCode === '23505') {
+      throw new Error('CONFLICT:An account with that email or username already exists.');
+    }
+    console.error('Local account registration failed:', error);
+    throw new Error('Unable to create account right now. Please try again later.', { cause: error });
+  }
+}
+
+export async function loginLocalAccount(input: {
+  email: unknown;
+  password: unknown;
+}): Promise<{ user: SessionUser; rawToken: string }> {
+  const email = normalizeAccountIdentifier(input.email);
+  const password = typeof input.password === 'string' ? input.password : '';
+  if (!email || !password || password.length > 128) {
+    throw new Error('AUTH:Invalid email/username or password.');
+  }
+
+  const db = getDb();
+  try {
+    const accountRows = await db
+      .select({ email: localAccounts.email, userId: localAccounts.userId, passwordHash: localAccounts.passwordHash })
+      .from(localAccounts)
+      .where(eq(localAccounts.email, email))
+      .limit(1);
+
+    const account = accountRows[0];
+    if (!account || !verifyPassword(password, account.passwordHash)) {
+      throw new Error('AUTH:Invalid email/username or password.');
+    }
+
+    const newRawToken = generateSessionToken();
+    const newTokenHash = hashSessionToken(newRawToken);
+    const updated = await db
+      .update(anonymousUsers)
+      .set({ tokenHash: newTokenHash, lastSeenAt: new Date() })
+      .where(eq(anonymousUsers.id, account.userId))
+      .returning({
+        id: anonymousUsers.id,
+        displayName: anonymousUsers.displayName,
+        roleTitle: anonymousUsers.roleTitle,
+        organization: anonymousUsers.organization,
+        aiConsentAcknowledged: anonymousUsers.aiConsentAcknowledged,
+        createdAt: anonymousUsers.createdAt,
+      });
+    if (!updated[0]) throw new Error('AUTH:Invalid email/username or password.');
+    return { user: { ...updated[0], accountEmail: account.email, isRegistered: true }, rawToken: newRawToken };
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('AUTH:')) throw error;
+    console.error('Local account sign-in failed:', error);
+    throw new Error('Unable to sign in right now. Please try again later.', { cause: error });
+  }
+}
+
+export async function logoutAndCreateGuestSession(currentUserId: string | null) {
+  const db = getDb();
+  if (currentUserId) {
+    const revokedHash = hashSessionToken(`revoked_${crypto.randomBytes(32).toString('hex')}`);
+    await db
+      .update(anonymousUsers)
+      .set({ tokenHash: revokedHash })
+      .where(eq(anonymousUsers.id, currentUserId));
+  }
+  const rawToken = generateSessionToken();
+  const tokenHash = hashSessionToken(rawToken);
+  const id = `anon_${crypto.randomUUID().replace(/-/g, '')}`;
+  const inserted = await db
+    .insert(anonymousUsers)
+    .values({
+      id,
+      tokenHash,
+      displayName: 'Personal Workspace',
+      roleTitle: '',
+      organization: '',
+      aiConsentAcknowledged: false,
+    })
+    .returning({
+      id: anonymousUsers.id,
+      displayName: anonymousUsers.displayName,
+      roleTitle: anonymousUsers.roleTitle,
+      organization: anonymousUsers.organization,
+      aiConsentAcknowledged: anonymousUsers.aiConsentAcknowledged,
+      createdAt: anonymousUsers.createdAt,
+    });
+  return { user: inserted[0], rawToken };
 }

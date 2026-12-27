@@ -17,7 +17,19 @@ import {
 const LOCAL_PROFILE_KEY = 'smartrecap_local_v1_profile';
 const LOCAL_MEETINGS_KEY = 'smartrecap_local_v1_meetings';
 const LOCAL_TASKS_KEY = 'smartrecap_local_v1_tasks';
+const LOCAL_ACCOUNTS_KEY = 'smartrecap_local_accounts_v1';
+const LOCAL_ACTIVE_ACCOUNT_KEY = 'smartrecap_local_active_account_v1';
 export const LOCAL_UID = 'local_workspace';
+
+interface LocalAccountRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  passwordHash: string; // pbkdf2$<saltHex>$<hashHex>
+  createdAtMs: number;
+}
+
+const ACCOUNT_ID_PATTERN = /^[a-z0-9._@+-]{3,120}$/;
 
 function createLocalAnonymousId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -40,36 +52,139 @@ function writeJson<T>(key: string, value: T): void {
   localStorage.setItem(key, JSON.stringify(value));
 }
 
+function getActiveAccountId(): string | null {
+  try {
+    const id = localStorage.getItem(LOCAL_ACTIVE_ACCOUNT_KEY);
+    return id && id.length > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function getStorageKeys(accountId?: string | null) {
+  const active = accountId !== undefined ? accountId : getActiveAccountId();
+  if (active) {
+    return {
+      profileKey: `smartrecap_acct_${active}_profile`,
+      meetingsKey: `smartrecap_acct_${active}_meetings`,
+      tasksKey: `smartrecap_acct_${active}_tasks`,
+      accountId: active,
+    };
+  }
+  return {
+    profileKey: LOCAL_PROFILE_KEY,
+    meetingsKey: LOCAL_MEETINGS_KEY,
+    tasksKey: LOCAL_TASKS_KEY,
+    accountId: null,
+  };
+}
+
+function readLocalAccounts(): LocalAccountRecord[] {
+  const list = readJson<LocalAccountRecord[]>(LOCAL_ACCOUNTS_KEY, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function fromHex(hex: string): Uint8Array {
+  const len = Math.floor(hex.length / 2);
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function hashLocalPassword(password: string): Promise<string> {
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, [
+    'deriveBits',
+  ]);
+  const derivedBits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+    baseKey,
+    256
+  );
+  return `pbkdf2$${toHex(saltBytes)}$${toHex(new Uint8Array(derivedBits))}`;
+}
+
+async function verifyLocalPassword(password: string, storedHash: string): Promise<boolean> {
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'pbkdf2') return false;
+  const [, saltHex, expectedHex] = parts;
+  if (!saltHex || !expectedHex) return false;
+  try {
+    const saltBytes = fromHex(saltHex);
+    const enc = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, [
+      'deriveBits',
+    ]);
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: saltBytes as BufferSource,
+        iterations: 100000,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      256
+    );
+    const derivedHex = toHex(new Uint8Array(derivedBits));
+    if (derivedHex.length !== expectedHex.length) return false;
+    let diff = 0;
+    for (let i = 0; i < derivedHex.length; i += 1) {
+      diff |= derivedHex.charCodeAt(i) ^ expectedHex.charCodeAt(i);
+    }
+    return diff === 0;
+  } catch {
+    return false;
+  }
+}
+
 export function getLocalProfile(): UserProfile {
-  const existing = readJson<UserProfile | null>(LOCAL_PROFILE_KEY, null);
+  const { profileKey, accountId } = getStorageKeys();
+  const existing = readJson<UserProfile | null>(profileKey, null);
   if (existing && typeof existing.uid === 'string' && existing.uid.length > 0) {
+    if (accountId) {
+      return { ...existing, isRegistered: true };
+    }
     const uid = existing.uid === LOCAL_UID ? createLocalAnonymousId() : existing.uid;
     if (uid !== existing.uid) {
       const upgraded: UserProfile = {
         ...existing,
         uid,
         email: 'Private browser workspace',
+        accountEmail: '',
+        isRegistered: false,
       };
-      writeJson(LOCAL_PROFILE_KEY, upgraded);
+      writeJson(profileKey, upgraded);
       return upgraded;
     }
-    return existing;
+    return { ...existing, isRegistered: false, accountEmail: '' };
   }
   const fresh: UserProfile = {
-    uid: createLocalAnonymousId(),
+    uid: accountId || createLocalAnonymousId(),
     displayName: 'Personal Workspace',
     email: 'Private browser workspace',
+    accountEmail: '',
+    isRegistered: Boolean(accountId),
     roleTitle: '',
     organization: '',
     aiConsentAcknowledged: false,
   };
-  writeJson(LOCAL_PROFILE_KEY, fresh);
+  writeJson(profileKey, fresh);
   return fresh;
 }
 
 export function updateLocalProfile(
   updates: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'organization' | 'aiConsentAcknowledged'>>
 ): UserProfile {
+  const { profileKey } = getStorageKeys();
   const current = getLocalProfile();
   const next: UserProfile = {
     ...current,
@@ -85,19 +200,134 @@ export function updateLocalProfile(
         ? Boolean(updates.aiConsentAcknowledged)
         : current.aiConsentAcknowledged,
   };
-  writeJson(LOCAL_PROFILE_KEY, next);
+  writeJson(profileKey, next);
   return next;
 }
 
 export function listLocalMeetings(): MeetingRecord[] {
-  const list = readJson<MeetingRecord[]>(LOCAL_MEETINGS_KEY, []);
+  const { meetingsKey } = getStorageKeys();
+  const list = readJson<MeetingRecord[]>(meetingsKey, []);
   if (!Array.isArray(list)) return [];
   return [...list].sort((a, b) => (new Date(b.dateTime).getTime() || 0) - (new Date(a.dateTime).getTime() || 0));
 }
 
 export function listLocalActionItems(): ActionItemRecord[] {
+  const { tasksKey } = getStorageKeys();
+  const list = readJson<ActionItemRecord[]>(tasksKey, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function listLegacyGuestMeetings(): MeetingRecord[] {
+  const list = readJson<MeetingRecord[]>(LOCAL_MEETINGS_KEY, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function listLegacyGuestActionItems(): ActionItemRecord[] {
   const list = readJson<ActionItemRecord[]>(LOCAL_TASKS_KEY, []);
   return Array.isArray(list) ? list : [];
+}
+
+export async function registerLocalBrowserAccount(input: {
+  email: string;
+  password: string;
+  displayName?: string;
+}): Promise<UserProfile> {
+  const email = input.email.trim().toLowerCase().slice(0, 120);
+  const password = input.password;
+  const displayName = clampStr(input.displayName || '', LIMITS.displayName);
+
+  if (!email || !ACCOUNT_ID_PATTERN.test(email)) {
+    throw new Error('Enter a valid email address or username (3–120 characters, letters, numbers, . _ @ + -).');
+  }
+  if (password.length < 8 || password.length > 128) {
+    throw new Error('Password must be between 8 and 128 characters.');
+  }
+
+  const accounts = readLocalAccounts();
+  if (accounts.some((a) => a.email === email)) {
+    throw new Error('An account with that email or username already exists.');
+  }
+
+  const activeId = getActiveAccountId();
+  const guestMeetings = !activeId ? readJson<MeetingRecord[]>(LOCAL_MEETINGS_KEY, []) : [];
+  const guestTasks = !activeId ? readJson<ActionItemRecord[]>(LOCAL_TASKS_KEY, []) : [];
+  const guestProfile = !activeId ? readJson<UserProfile | null>(LOCAL_PROFILE_KEY, null) : null;
+
+  const accountId = createLocalAnonymousId();
+  const passwordHash = await hashLocalPassword(password);
+  const finalName = displayName || guestProfile?.displayName || email.split('@')[0] || 'Personal Workspace';
+
+  const newAccount: LocalAccountRecord = {
+    id: accountId,
+    email,
+    displayName: finalName,
+    passwordHash,
+    createdAtMs: Date.now(),
+  };
+
+  writeJson(LOCAL_ACCOUNTS_KEY, [...accounts, newAccount]);
+  const targetKeys = getStorageKeys(accountId);
+  const newProfile: UserProfile = {
+    uid: accountId,
+    displayName: finalName,
+    email,
+    accountEmail: email,
+    isRegistered: true,
+    roleTitle: guestProfile?.roleTitle || '',
+    organization: guestProfile?.organization || '',
+    aiConsentAcknowledged: Boolean(guestProfile?.aiConsentAcknowledged),
+  };
+
+  writeJson(targetKeys.profileKey, newProfile);
+  // Move current guest meetings & tasks cleanly into the newly created account (nothing lost!)
+  writeJson(
+    targetKeys.meetingsKey,
+    Array.isArray(guestMeetings) ? guestMeetings.map((m) => ({ ...m, ownerId: accountId })) : []
+  );
+  writeJson(
+    targetKeys.tasksKey,
+    Array.isArray(guestTasks) ? guestTasks.map((t) => ({ ...t, ownerId: accountId })) : []
+  );
+  if (!activeId) {
+    localStorage.removeItem(LOCAL_MEETINGS_KEY);
+    localStorage.removeItem(LOCAL_TASKS_KEY);
+    localStorage.removeItem(LOCAL_PROFILE_KEY);
+  }
+  localStorage.setItem(LOCAL_ACTIVE_ACCOUNT_KEY, accountId);
+  return newProfile;
+}
+
+export async function loginLocalBrowserAccount(input: {
+  email: string;
+  password: string;
+}): Promise<UserProfile> {
+  const email = input.email.trim().toLowerCase().slice(0, 120);
+  const password = input.password;
+  if (!email || !password) {
+    throw new Error('Invalid email/username or password.');
+  }
+
+  const accounts = readLocalAccounts();
+  const matched = accounts.find((a) => a.email === email);
+  if (!matched || !(await verifyLocalPassword(password, matched.passwordHash))) {
+    throw new Error('Invalid email/username or password.');
+  }
+
+  localStorage.setItem(LOCAL_ACTIVE_ACCOUNT_KEY, matched.id);
+  const profile = getLocalProfile();
+  return {
+    ...profile,
+    uid: matched.id,
+    displayName: profile.displayName || matched.displayName,
+    email: matched.email,
+    accountEmail: matched.email,
+    isRegistered: true,
+  };
+}
+
+export function logoutLocalBrowserAccount(): UserProfile {
+  localStorage.removeItem(LOCAL_ACTIVE_ACCOUNT_KEY);
+  return getLocalProfile();
 }
 
 export function saveLocalMeetingWithItems(
@@ -105,6 +335,8 @@ export function saveLocalMeetingWithItems(
   draftItems: ActionItemDraft[],
   existingItemIdsForMeeting: string[] = []
 ): void {
+  const { meetingsKey, tasksKey, accountId } = getStorageKeys();
+  const ownerId = accountId || getLocalProfile().uid;
   const meetings = listLocalMeetings();
   const tasks = listLocalActionItems();
   const nowMs = Date.now();
@@ -113,7 +345,7 @@ export function saveLocalMeetingWithItems(
   const cleanMeeting: MeetingRecord = {
     ...meeting,
     id: meetingId,
-    ownerId: LOCAL_UID,
+    ownerId,
     title: clampStr(meeting.title, LIMITS.title) || 'Untitled Meeting',
     dateTime: clampStr(meeting.dateTime, LIMITS.dateTime) || new Date().toISOString().slice(0, 16),
     participants: sanitizeStringList(meeting.participants, LIMITS.participants, 120),
@@ -147,7 +379,7 @@ export function saveLocalMeetingWithItems(
     const prior = tasks.find((t) => t.id === id);
     return {
       id,
-      ownerId: LOCAL_UID,
+      ownerId,
       meetingId,
       meetingTitle: cleanMeeting.title,
       meetingDate: cleanMeeting.dateTime,
@@ -162,8 +394,8 @@ export function saveLocalMeetingWithItems(
     };
   });
 
-  writeJson(LOCAL_MEETINGS_KEY, meetings);
-  writeJson(LOCAL_TASKS_KEY, [...updatedTasks, ...keptTasks]);
+  writeJson(meetingsKey, meetings);
+  writeJson(tasksKey, [...updatedTasks, ...keptTasks]);
 }
 
 export function createLocalActionItem(item: {
@@ -177,11 +409,13 @@ export function createLocalActionItem(item: {
   status: ActionStatus;
   evidenceQuote?: string;
 }): ActionItemRecord {
+  const { tasksKey, accountId } = getStorageKeys();
+  const ownerId = accountId || getLocalProfile().uid;
   const tasks = listLocalActionItems();
   const nowMs = Date.now();
   const created: ActionItemRecord = {
     id: generateSafeId('tsk'),
-    ownerId: LOCAL_UID,
+    ownerId,
     meetingId: item.meetingId,
     meetingTitle: item.meetingTitle,
     meetingDate: item.meetingDate,
@@ -194,7 +428,7 @@ export function createLocalActionItem(item: {
     createdAtMs: nowMs,
     updatedAtMs: nowMs,
   };
-  writeJson(LOCAL_TASKS_KEY, [created, ...tasks]);
+  writeJson(tasksKey, [created, ...tasks]);
   return created;
 }
 
@@ -202,6 +436,7 @@ export function updateLocalActionItem(
   itemId: string,
   updates: Partial<Pick<ActionItemRecord, 'description' | 'assignee' | 'deadline' | 'priority' | 'status' | 'evidenceQuote'>>
 ): void {
+  const { tasksKey } = getStorageKeys();
   const tasks = listLocalActionItems();
   const next = tasks.map((t) => {
     if (t.id !== itemId) return t;
@@ -217,37 +452,41 @@ export function updateLocalActionItem(
       updatedAtMs: Date.now(),
     };
   });
-  writeJson(LOCAL_TASKS_KEY, next);
+  writeJson(tasksKey, next);
 }
 
 export function deleteLocalActionItem(itemId: string): void {
+  const { tasksKey } = getStorageKeys();
   const tasks = listLocalActionItems().filter((t) => t.id !== itemId);
-  writeJson(LOCAL_TASKS_KEY, tasks);
+  writeJson(tasksKey, tasks);
 }
 
 export function deleteLocalMeetingAndItems(meetingId: string, linkedItemIds: string[]): void {
+  const { meetingsKey, tasksKey } = getStorageKeys();
   const meetings = listLocalMeetings().filter((m) => m.id !== meetingId);
   const removed = new Set(linkedItemIds);
   const tasks = listLocalActionItems().filter((t) => t.meetingId !== meetingId && !removed.has(t.id));
-  writeJson(LOCAL_MEETINGS_KEY, meetings);
-  writeJson(LOCAL_TASKS_KEY, tasks);
+  writeJson(meetingsKey, meetings);
+  writeJson(tasksKey, tasks);
 }
 
 export function importLocalBackup(backup: SmartRecapBackup): { importedMeetings: number; importedTasks: number } {
+  const { meetingsKey, tasksKey, accountId } = getStorageKeys();
+  const ownerId = accountId || getLocalProfile().uid;
   const meetingMap = new Map<string, MeetingRecord>();
   for (const m of listLocalMeetings()) meetingMap.set(m.id, m);
   for (const m of backup.meetings) {
-    meetingMap.set(m.id, { ...m, ownerId: LOCAL_UID, updatedAtMs: Date.now() });
+    meetingMap.set(m.id, { ...m, ownerId, updatedAtMs: Date.now() });
   }
 
   const taskMap = new Map<string, ActionItemRecord>();
   for (const t of listLocalActionItems()) taskMap.set(t.id, t);
   for (const t of backup.actionItems) {
-    taskMap.set(t.id, { ...t, ownerId: LOCAL_UID, updatedAtMs: Date.now() });
+    taskMap.set(t.id, { ...t, ownerId, updatedAtMs: Date.now() });
   }
 
-  writeJson(LOCAL_MEETINGS_KEY, Array.from(meetingMap.values()));
-  writeJson(LOCAL_TASKS_KEY, Array.from(taskMap.values()));
+  writeJson(meetingsKey, Array.from(meetingMap.values()));
+  writeJson(tasksKey, Array.from(taskMap.values()));
   return {
     importedMeetings: backup.meetings.length,
     importedTasks: backup.actionItems.length,
@@ -255,8 +494,15 @@ export function importLocalBackup(backup: SmartRecapBackup): { importedMeetings:
 }
 
 export function clearAllLocalData(): void {
-  localStorage.removeItem(LOCAL_PROFILE_KEY);
-  localStorage.removeItem(LOCAL_MEETINGS_KEY);
-  localStorage.removeItem(LOCAL_TASKS_KEY);
+  const { profileKey, meetingsKey, tasksKey, accountId } = getStorageKeys();
+  localStorage.removeItem(profileKey);
+  localStorage.removeItem(meetingsKey);
+  localStorage.removeItem(tasksKey);
+  if (accountId) {
+    const remaining = readLocalAccounts().filter((a) => a.id !== accountId);
+    writeJson(LOCAL_ACCOUNTS_KEY, remaining);
+    localStorage.removeItem(LOCAL_ACTIVE_ACCOUNT_KEY);
+    localStorage.removeItem(`smartrecap_draft_${accountId}`);
+  }
   localStorage.removeItem(`smartrecap_draft_${LOCAL_UID}`);
 }

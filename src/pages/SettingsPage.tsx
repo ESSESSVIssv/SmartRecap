@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, Download, Loader2, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Download, Loader2, LogIn, LogOut, Trash2 } from 'lucide-react';
 import type {
   ActionItemRecord,
   MeetingRecord,
@@ -18,6 +18,8 @@ interface SettingsPageProps {
   onUpdateProfile: (
     updates: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'organization' | 'aiConsentAcknowledged'>>
   ) => Promise<void>;
+  onOpenAccountModal: (tab: 'login' | 'register') => void;
+  onLogout: () => Promise<void>;
   onDeleteMeeting: (meetingId: string, linkedItemIds: string[]) => Promise<void>;
   onDeleteAllData: () => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -30,6 +32,8 @@ export function SettingsPage({
   serverHealth,
   storageMode,
   onUpdateProfile,
+  onOpenAccountModal,
+  onLogout,
   onDeleteMeeting,
   onDeleteAllData,
   onRefresh,
@@ -138,6 +142,60 @@ export function SettingsPage({
           <span>{notice}</span>
         </div>
       )}
+
+      {/* Account Login / Logout */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-sm font-semibold text-[#0F172A]">Account</h2>
+          {profile.isRegistered && profile.accountEmail ? (
+            <p className="text-xs text-slate-600 mt-1">
+              Signed in as <strong className="text-slate-900">{profile.accountEmail}</strong>. Logging out returns to a fresh guest workspace without deleting your saved account records.
+            </p>
+          ) : (
+            <p className="text-xs text-slate-600 mt-1">
+              You&apos;re using an instant guest workspace. Sign in or create an optional local account to protect and revisit your archive anytime.
+            </p>
+          )}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {profile.isRegistered ? (
+            <button
+              type="button"
+              onClick={async () => {
+                setError('');
+                try {
+                  await onLogout();
+                  setNotice('Signed out successfully.');
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Unable to log out.');
+                }
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Log Out
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenAccountModal('login')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAccountModal('register')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] cursor-pointer whitespace-nowrap"
+              >
+                Create Account
+              </button>
+            </>
+          )}
+        </div>
+      </section>
 
       {/* Profile settings */}
       <form

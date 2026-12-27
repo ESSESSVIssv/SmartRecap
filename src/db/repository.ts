@@ -4,6 +4,7 @@ import { db } from './index.ts';
 import {
   actionItems,
   anonymousUsers,
+  localAccounts,
   meetings,
   type StoredDecision,
 } from './schema.ts';
@@ -14,6 +15,8 @@ export interface SessionUser {
   roleTitle: string;
   organization: string;
   aiConsentAcknowledged: boolean;
+  accountEmail?: string | null;
+  isRegistered?: boolean;
   createdAt: Date;
 }
 
@@ -91,7 +94,7 @@ export async function findSessionUserByToken(rawToken: string): Promise<SessionU
   if (!rawToken || rawToken.length < 20 || rawToken.length > 256) return null;
   const tokenHash = hashSessionToken(rawToken);
   try {
-    const rows = await db
+    const userRows = await db
       .select({
         id: anonymousUsers.id,
         displayName: anonymousUsers.displayName,
@@ -104,15 +107,25 @@ export async function findSessionUserByToken(rawToken: string): Promise<SessionU
       .where(eq(anonymousUsers.tokenHash, tokenHash))
       .limit(1);
 
-    const user = rows[0];
+    const user = userRows[0];
     if (!user) return null;
+
+    const linked = await db
+      .select({ email: localAccounts.email })
+      .from(localAccounts)
+      .where(eq(localAccounts.userId, user.id))
+      .limit(1);
 
     await db
       .update(anonymousUsers)
       .set({ lastSeenAt: new Date() })
       .where(eq(anonymousUsers.id, user.id));
 
-    return user;
+    return {
+      ...user,
+      accountEmail: linked[0]?.email || null,
+      isRegistered: Boolean(linked[0]?.email),
+    };
   } catch (error) {
     console.error('Database session lookup failed:', error);
     throw new Error('Unable to access session storage. Please try again later.', { cause: error });
@@ -628,12 +641,242 @@ export async function importWorkspaceBackup(
 
 export async function deleteAllWorkspaceData(userId: string): Promise<void> {
   try {
-    // ON DELETE CASCADE on anonymous_users deletes all owned meetings & action items automatically.
+    // ON DELETE CASCADE on anonymous_users deletes local_accounts, meetings & action items automatically.
     await db.delete(anonymousUsers).where(eq(anonymousUsers.id, userId));
   } catch (error) {
     console.error('Database account deletion failed:', error);
     throw new Error('Unable to permanently delete workspace data. Please try again later.', {
       cause: error,
     });
+  }
+}
+
+const ACCOUNT_ID_PATTERN = /^[a-z0-9._@+-]{3,120}$/;
+
+function normalizeAccountIdentifier(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toLowerCase().slice(0, 120);
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+export async function registerLocalAccount(input: {
+  currentSessionUserId?: string | null;
+  email: unknown;
+  password: unknown;
+  displayName?: unknown;
+}): Promise<{ user: SessionUser; rawToken: string }> {
+  const email = normalizeAccountIdentifier(input.email);
+  const password = typeof input.password === 'string' ? input.password : '';
+  const displayName = clamp(input.displayName, MAX_STR.displayName);
+
+  if (!email || !ACCOUNT_ID_PATTERN.test(email)) {
+    throw new Error('VALIDATION:Enter a valid email address or username (3–120 characters, letters, numbers, . _ @ + -).');
+  }
+  if (password.length < 8 || password.length > 128) {
+    throw new Error('VALIDATION:Password must be between 8 and 128 characters.');
+  }
+
+  const passwordHash = hashPassword(password);
+  const newRawToken = generateSessionToken();
+  const newTokenHash = hashSessionToken(newRawToken);
+
+  try {
+    const existingEmail = await db
+      .select({ email: localAccounts.email })
+      .from(localAccounts)
+      .where(eq(localAccounts.email, email))
+      .limit(1);
+    if (existingEmail[0]) {
+      throw new Error('CONFLICT:An account with that email or username already exists.');
+    }
+
+    // Upgrade the current anonymous session in-place so existing meetings/tasks stay intact!
+    let targetUserId = '';
+    if (input.currentSessionUserId) {
+      const alreadyLinked = await db
+        .select({ email: localAccounts.email })
+        .from(localAccounts)
+        .where(eq(localAccounts.userId, input.currentSessionUserId))
+        .limit(1);
+      if (!alreadyLinked[0]) {
+        const ownsRow = await db
+          .select({ id: anonymousUsers.id })
+          .from(anonymousUsers)
+          .where(eq(anonymousUsers.id, input.currentSessionUserId))
+          .limit(1);
+        if (ownsRow[0]) {
+          targetUserId = ownsRow[0].id;
+        }
+      }
+    }
+
+    const user = await db.transaction(async (tx) => {
+      let row: {
+        id: string;
+        displayName: string;
+        roleTitle: string;
+        organization: string;
+        aiConsentAcknowledged: boolean;
+        createdAt: Date;
+      };
+
+      if (targetUserId) {
+        const updated = await tx
+          .update(anonymousUsers)
+          .set({
+            tokenHash: newTokenHash,
+            lastSeenAt: new Date(),
+            ...(displayName ? { displayName } : {}),
+          })
+          .where(eq(anonymousUsers.id, targetUserId))
+          .returning({
+            id: anonymousUsers.id,
+            displayName: anonymousUsers.displayName,
+            roleTitle: anonymousUsers.roleTitle,
+            organization: anonymousUsers.organization,
+            aiConsentAcknowledged: anonymousUsers.aiConsentAcknowledged,
+            createdAt: anonymousUsers.createdAt,
+          });
+        row = updated[0];
+      } else {
+        const id = `anon_${crypto.randomUUID().replace(/-/g, '')}`;
+        const inserted = await tx
+          .insert(anonymousUsers)
+          .values({
+            id,
+            tokenHash: newTokenHash,
+            displayName: displayName || email.split('@')[0] || 'Personal Workspace',
+            roleTitle: '',
+            organization: '',
+            aiConsentAcknowledged: false,
+          })
+          .returning({
+            id: anonymousUsers.id,
+            displayName: anonymousUsers.displayName,
+            roleTitle: anonymousUsers.roleTitle,
+            organization: anonymousUsers.organization,
+            aiConsentAcknowledged: anonymousUsers.aiConsentAcknowledged,
+            createdAt: anonymousUsers.createdAt,
+          });
+        row = inserted[0];
+      }
+
+      await tx.insert(localAccounts).values({
+        email,
+        userId: row.id,
+        passwordHash,
+      });
+
+      return row;
+    });
+
+    return {
+      user: { ...user, accountEmail: email, isRegistered: true },
+      rawToken: newRawToken,
+    };
+  } catch (error) {
+    if (error instanceof Error && (error.message.startsWith('VALIDATION:') || error.message.startsWith('CONFLICT:'))) {
+      throw error;
+    }
+    const pgCode = (error as { code?: string; cause?: { code?: string } })?.code ||
+      (error as { cause?: { code?: string } })?.cause?.code;
+    if (pgCode === '23505') {
+      throw new Error('CONFLICT:An account with that email or username already exists.');
+    }
+    console.error('Local account registration failed:', error);
+    throw new Error('Unable to create account right now. Please try again later.', { cause: error });
+  }
+}
+
+export async function loginLocalAccount(input: {
+  email: unknown;
+  password: unknown;
+}): Promise<{ user: SessionUser; rawToken: string }> {
+  const email = normalizeAccountIdentifier(input.email);
+  const password = typeof input.password === 'string' ? input.password : '';
+  if (!email || !password || password.length > 128) {
+    throw new Error('AUTH:Invalid email/username or password.');
+  }
+
+  try {
+    const accountRows = await db
+      .select({
+        email: localAccounts.email,
+        userId: localAccounts.userId,
+        passwordHash: localAccounts.passwordHash,
+      })
+      .from(localAccounts)
+      .where(eq(localAccounts.email, email))
+      .limit(1);
+
+    const account = accountRows[0];
+    if (!account || !verifyPassword(password, account.passwordHash)) {
+      throw new Error('AUTH:Invalid email/username or password.');
+    }
+
+    // Rotate session token on every sign-in to prevent session fixation.
+    const newRawToken = generateSessionToken();
+    const newTokenHash = hashSessionToken(newRawToken);
+    const updated = await db
+      .update(anonymousUsers)
+      .set({ tokenHash: newTokenHash, lastSeenAt: new Date() })
+      .where(eq(anonymousUsers.id, account.userId))
+      .returning({
+        id: anonymousUsers.id,
+        displayName: anonymousUsers.displayName,
+        roleTitle: anonymousUsers.roleTitle,
+        organization: anonymousUsers.organization,
+        aiConsentAcknowledged: anonymousUsers.aiConsentAcknowledged,
+        createdAt: anonymousUsers.createdAt,
+      });
+
+    if (!updated[0]) {
+      throw new Error('AUTH:Invalid email/username or password.');
+    }
+
+    return {
+      user: { ...updated[0], accountEmail: account.email, isRegistered: true },
+      rawToken: newRawToken,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('AUTH:')) {
+      throw error;
+    }
+    console.error('Local account sign-in failed:', error);
+    throw new Error('Unable to sign in right now. Please try again later.', { cause: error });
+  }
+}
+
+export async function logoutLocalAccount(currentUserId: string): Promise<void> {
+  try {
+    // Rotate server token hash to an unissued random hash so the old cookie is permanently revoked.
+    const revokedHash = hashSessionToken(`revoked_${crypto.randomBytes(32).toString('hex')}`);
+    await db
+      .update(anonymousUsers)
+      .set({ tokenHash: revokedHash })
+      .where(eq(anonymousUsers.id, currentUserId));
+  } catch (error) {
+    console.error('Local account logout failed:', error);
+    throw new Error('Unable to log out right now. Please try again later.', { cause: error });
   }
 }

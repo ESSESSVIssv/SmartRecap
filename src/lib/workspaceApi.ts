@@ -199,3 +199,48 @@ export async function deleteAllCloudData(): Promise<void> {
     throw new Error(await readErrorMessage(resp, 'Unable to permanently delete cloud workspace'));
   }
 }
+
+export async function registerCloudAccount(input: {
+  email: string;
+  password: string;
+  displayName?: string;
+}): Promise<{ userId: string; profile: UserProfile }> {
+  const resp = await fetch('/api/auth/register', {
+    method: 'POST',
+    credentials: 'include',
+    headers: MUTATION_HEADERS,
+    body: JSON.stringify(input),
+  });
+  if (!resp.ok) {
+    throw new Error(await readErrorMessage(resp, 'Unable to create account'));
+  }
+  return resp.json() as Promise<{ userId: string; profile: UserProfile }>;
+}
+
+export async function loginCloudAccount(input: {
+  email: string;
+  password: string;
+}): Promise<{ userId: string; profile: UserProfile }> {
+  const resp = await fetch('/api/auth/login', {
+    method: 'POST',
+    credentials: 'include',
+    headers: MUTATION_HEADERS,
+    body: JSON.stringify(input),
+  });
+  if (!resp.ok) {
+    throw new Error(await readErrorMessage(resp, 'Unable to sign in'));
+  }
+  return resp.json() as Promise<{ userId: string; profile: UserProfile }>;
+}
+
+export async function logoutCloudAccount(): Promise<{ userId: string; profile: UserProfile }> {
+  const resp = await fetch('/api/auth/logout', {
+    method: 'POST',
+    credentials: 'include',
+    headers: MUTATION_HEADERS,
+  });
+  if (!resp.ok) {
+    throw new Error(await readErrorMessage(resp, 'Unable to log out'));
+  }
+  return resp.json() as Promise<{ userId: string; profile: UserProfile }>;
+}

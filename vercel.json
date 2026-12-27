@@ -18,6 +18,9 @@
     },
     "api/backup/*.ts": {
       "maxDuration": 30
+    },
+    "api/auth/*.ts": {
+      "maxDuration": 30
     }
   },
   "rewrites": [
