@@ -8,29 +8,57 @@ import {
 import {
   AlertCircle,
   CheckSquare,
+  CloudUpload,
   Download,
+  FileText,
   FolderOpen,
   LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
-  Mic,
   Search,
   Settings,
   X,
 } from 'lucide-react';
 import { auth } from './lib/firebase';
 import {
+  createStandaloneActionItem,
+  deleteActionItem,
+  deleteAllUserData,
+  deleteMeetingAndItems,
   ensureUserProfile,
+  importBackupRecords,
   listUserActionItems,
   listUserMeetings,
+  saveMeetingWithActionItems,
+  updateActionItem,
+  updateUserProfile,
 } from './lib/firestoreService';
+import {
+  clearAllLocalData,
+  createLocalActionItem,
+  deleteLocalActionItem,
+  deleteLocalMeetingAndItems,
+  getLocalProfile,
+  importLocalBackup,
+  listLocalActionItems,
+  listLocalMeetings,
+  LOCAL_UID,
+  saveLocalMeetingWithItems,
+  updateLocalActionItem,
+  updateLocalProfile,
+} from './lib/localStore';
 import { fetchServerHealth } from './lib/aiClient';
+import { buildBackupPayload } from './lib/exportUtils';
 import type {
+  ActionItemDraft,
   ActionItemRecord,
+  ActionPriority,
+  ActionStatus,
   AppPage,
   MeetingRecord,
   ServerHealth,
+  SmartRecapBackup,
   UserProfile,
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -45,12 +73,14 @@ import { MemorySearchPage } from './pages/MemorySearchPage';
 import { ExportsPage } from './pages/ExportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
+const LOCAL_MODE_FLAG = 'smartrecap_use_local_mode';
+
 const NAV_ITEMS: Array<{ id: AppPage; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'capture', label: 'Capture Meeting', icon: Mic },
-  { id: 'library', label: 'Meeting Library', icon: FolderOpen },
+  { id: 'capture', label: 'Create Meeting', icon: FileText },
+  { id: 'library', label: 'Meeting Memory', icon: FolderOpen },
   { id: 'tasks', label: 'Action Items', icon: CheckSquare },
-  { id: 'search', label: 'Memory Search', icon: Search },
+  { id: 'search', label: 'Ask SmartRecap', icon: Search },
   { id: 'exports', label: 'Reports & Export', icon: Download },
   { id: 'settings', label: 'Settings & Privacy', icon: Settings },
 ];
@@ -58,10 +88,17 @@ const NAV_ITEMS: Array<{ id: AppPage; label: string; icon: typeof LayoutDashboar
 function SmartRecapApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [useLocalMode, setUseLocalMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LOCAL_MODE_FLAG) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [profile, setProfile] = useState<UserProfile | null>(null);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signup');
+  const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signin');
 
   const [page, setPage] = useState<AppPage>('dashboard');
   const [selectedMeetingId, setSelectedMeetingId] = useState<string | null>(null);
@@ -73,17 +110,24 @@ function SmartRecapApp() {
   const [dataError, setDataError] = useState('');
   const [serverHealth, setServerHealth] = useState<ServerHealth | null>(null);
   const [verificationSent, setVerificationSent] = useState(false);
+  const [localPendingCount, setLocalPendingCount] = useState(0);
+  const [syncingLocal, setSyncingLocal] = useState(false);
+
+  const workspaceMode: 'local' | 'cloud' = user ? 'cloud' : 'local';
+  const activeUid = user ? user.uid : LOCAL_UID;
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
-      if (!nextUser) {
-        setProfile(null);
-        setMeetings([]);
-        setActionItems([]);
-        setSelectedMeetingId(null);
-        setPage('dashboard');
+      if (nextUser) {
+        try {
+          localStorage.removeItem(LOCAL_MODE_FLAG);
+        } catch {
+          // Ignore storage error
+        }
+        setUseLocalMode(false);
+        setAuthModalOpen(false);
       }
     });
     return unsub;
@@ -95,7 +139,7 @@ function SmartRecapApp() {
       .catch(() => setServerHealth(null));
   }, []);
 
-  const loadWorkspaceData = useCallback(async (activeUser: User) => {
+  const loadCloudData = useCallback(async (activeUser: User) => {
     setDataLoading(true);
     setDataError('');
     try {
@@ -107,6 +151,7 @@ function SmartRecapApp() {
       setProfile(userProfile);
       setMeetings(userMeetings);
       setActionItems(userTasks);
+      setLocalPendingCount(listLocalMeetings().length);
     } catch (err) {
       let friendly = err instanceof Error ? err.message : 'Unable to load workspace data.';
       try {
@@ -121,17 +166,176 @@ function SmartRecapApp() {
     }
   }, []);
 
+  const loadLocalData = useCallback(() => {
+    setDataLoading(false);
+    setDataError('');
+    setProfile(getLocalProfile());
+    setMeetings(listLocalMeetings());
+    setActionItems(listLocalActionItems());
+    setLocalPendingCount(0);
+  }, []);
+
   useEffect(() => {
-    if (authReady && user) {
-      void loadWorkspaceData(user);
+    if (!authReady) return;
+    if (user) {
+      void loadCloudData(user);
+    } else if (useLocalMode) {
+      loadLocalData();
     }
-  }, [authReady, user, loadWorkspaceData]);
+  }, [authReady, user, useLocalMode, loadCloudData, loadLocalData]);
 
   const handleRefresh = useCallback(async () => {
     if (user) {
-      await loadWorkspaceData(user);
+      await loadCloudData(user);
+    } else {
+      loadLocalData();
     }
-  }, [user, loadWorkspaceData]);
+  }, [user, loadCloudData, loadLocalData]);
+
+  const handleEnterLocalWorkspace = () => {
+    try {
+      localStorage.setItem(LOCAL_MODE_FLAG, '1');
+    } catch {
+      // Ignore storage error
+    }
+    setUseLocalMode(true);
+    setAuthModalOpen(false);
+    loadLocalData();
+  };
+
+  const handleLeaveLocalWorkspace = () => {
+    try {
+      localStorage.removeItem(LOCAL_MODE_FLAG);
+    } catch {
+      // Ignore storage error
+    }
+    setUseLocalMode(false);
+    setMeetings([]);
+    setActionItems([]);
+    setProfile(null);
+    setPage('dashboard');
+  };
+
+  const handleSaveMeeting = useCallback(
+    async (meeting: MeetingRecord, draftItems: ActionItemDraft[], existingItemIds: string[] = []) => {
+      if (user) {
+        await saveMeetingWithActionItems(user.uid, meeting, draftItems, existingItemIds);
+      } else {
+        saveLocalMeetingWithItems(meeting, draftItems, existingItemIds);
+      }
+    },
+    [user]
+  );
+
+  const handleDeleteMeeting = useCallback(
+    async (meetingId: string, linkedItemIds: string[]) => {
+      if (user) {
+        await deleteMeetingAndItems(user.uid, meetingId, linkedItemIds);
+      } else {
+        deleteLocalMeetingAndItems(meetingId, linkedItemIds);
+      }
+    },
+    [user]
+  );
+
+  const handleCreateTask = useCallback(
+    async (item: {
+      meetingId: string;
+      meetingTitle: string;
+      meetingDate: string;
+      description: string;
+      assignee: string;
+      deadline: string;
+      priority: ActionPriority;
+      status: ActionStatus;
+    }) => {
+      if (user) {
+        await createStandaloneActionItem(user.uid, item);
+      } else {
+        createLocalActionItem(item);
+      }
+    },
+    [user]
+  );
+
+  const handleUpdateTask = useCallback(
+    async (
+      itemId: string,
+      updates: Partial<Pick<ActionItemRecord, 'description' | 'assignee' | 'deadline' | 'priority' | 'status' | 'evidenceQuote'>>
+    ) => {
+      if (user) {
+        await updateActionItem(user.uid, itemId, updates);
+      } else {
+        updateLocalActionItem(itemId, updates);
+      }
+    },
+    [user]
+  );
+
+  const handleDeleteTask = useCallback(
+    async (itemId: string) => {
+      if (user) {
+        await deleteActionItem(user.uid, itemId);
+      } else {
+        deleteLocalActionItem(itemId);
+      }
+    },
+    [user]
+  );
+
+  const handleImportBackup = useCallback(
+    async (backup: SmartRecapBackup) => {
+      if (user) {
+        return importBackupRecords(user.uid, backup);
+      }
+      return importLocalBackup(backup);
+    },
+    [user]
+  );
+
+  const handleUpdateProfile = useCallback(
+    async (
+      updates: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'organization' | 'aiConsentAcknowledged'>>
+    ) => {
+      if (user) {
+        await updateUserProfile(user.uid, updates);
+      } else {
+        updateLocalProfile(updates);
+      }
+    },
+    [user]
+  );
+
+  const handleDeleteAllData = useCallback(async () => {
+    if (user) {
+      await deleteAllUserData(user.uid);
+      localStorage.removeItem(`smartrecap_draft_${user.uid}`);
+      await signOut(auth);
+    } else {
+      clearAllLocalData();
+      handleLeaveLocalWorkspace();
+    }
+  }, [user]);
+
+  const handleSyncLocalToCloud = async () => {
+    if (!user) return;
+    const localM = listLocalMeetings();
+    const localT = listLocalActionItems();
+    if (localM.length === 0) return;
+    setSyncingLocal(true);
+    setDataError('');
+    try {
+      const payload = buildBackupPayload(localM, localT);
+      await importBackupRecords(user.uid, payload);
+      clearAllLocalData();
+      setLocalPendingCount(0);
+      await loadCloudData(user);
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Unable to sync local records to cloud.');
+    } finally {
+      setSyncingLocal(false);
+    }
+  };
 
   const handleOpenMeeting = (meetingId: string) => {
     setSelectedMeetingId(meetingId);
@@ -145,7 +349,11 @@ function SmartRecapApp() {
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
+    if (user) {
+      await signOut(auth);
+    } else {
+      handleLeaveLocalWorkspace();
+    }
   };
 
   const handleResendVerification = async () => {
@@ -163,7 +371,7 @@ function SmartRecapApp() {
     await user.reload();
     setUser(auth.currentUser);
     if (auth.currentUser) {
-      await loadWorkspaceData(auth.currentUser);
+      await loadCloudData(auth.currentUser);
     }
   };
 
@@ -178,7 +386,7 @@ function SmartRecapApp() {
     );
   }
 
-  if (!user) {
+  if (!user && !useLocalMode) {
     return (
       <>
         <LandingPage
@@ -186,12 +394,14 @@ function SmartRecapApp() {
             setAuthModalMode(mode);
             setAuthModalOpen(true);
           }}
+          onEnterLocal={handleEnterLocalWorkspace}
         />
         <AuthModal
           open={authModalOpen}
           initialMode={authModalMode}
           onClose={() => setAuthModalOpen(false)}
           onSuccess={() => setAuthModalOpen(false)}
+          onEnterLocal={handleEnterLocalWorkspace}
         />
       </>
     );
@@ -204,7 +414,9 @@ function SmartRecapApp() {
     ? actionItems.filter((t) => t.meetingId === selectedMeeting.id)
     : [];
 
-  const displayName = profile?.displayName || user.displayName || user.email || 'Account';
+  const displayName =
+    profile?.displayName || user?.displayName || user?.email || 'Personal Workspace';
+  const accountSubtitle = user ? user.email : 'Local Browser Storage';
 
   return (
     <div className="min-h-screen bg-[#FAF9F7] text-[#0F172A] flex">
@@ -246,15 +458,27 @@ function SmartRecapApp() {
         <div className="p-4 border-t border-slate-800 space-y-3">
           <div className="px-2">
             <p className="text-xs font-medium text-white truncate">{displayName}</p>
-            <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
+            <p className="text-[11px] text-slate-400 truncate">{accountSubtitle}</p>
           </div>
+          {!user && (
+            <button
+              type="button"
+              onClick={() => {
+                setAuthModalMode('signin');
+                setAuthModalOpen(true);
+              }}
+              className="w-full px-3 py-2 text-xs font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] transition-colors cursor-pointer"
+            >
+              Sign In for Cloud Sync
+            </button>
+          )}
           <button
             type="button"
             onClick={handleSignOut}
             className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-[#1E293B] rounded-lg transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
-            Sign Out
+            {user ? 'Sign Out' : 'Exit Workspace'}
           </button>
         </div>
       </aside>
@@ -299,14 +523,27 @@ function SmartRecapApp() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-800">
+            <div className="p-4 border-t border-slate-800 space-y-2">
+              {!user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setAuthModalMode('signin');
+                    setAuthModalOpen(true);
+                  }}
+                  className="w-full px-3 py-2 text-xs font-medium text-white bg-[#5B42C6] rounded-lg cursor-pointer"
+                >
+                  Sign In for Cloud Sync
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
-                Sign Out
+                {user ? 'Sign Out' : 'Exit Workspace'}
               </button>
             </div>
           </aside>
@@ -333,12 +570,12 @@ function SmartRecapApp() {
             onClick={() => handleNavigate('capture')}
             className="px-3 py-1.5 text-xs font-medium bg-[#5B42C6] rounded-md text-white whitespace-nowrap cursor-pointer"
           >
-            Capture
+            New Meeting
           </button>
         </header>
 
         <main className="flex-1 px-5 py-7 sm:px-8 sm:py-8 lg:px-10 max-w-7xl w-full mx-auto">
-          {!user.emailVerified && (
+          {user && !user.emailVerified && (
             <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -365,6 +602,25 @@ function SmartRecapApp() {
             </div>
           )}
 
+          {user && localPendingCount > 0 && (
+            <div className="mb-6 p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-indigo-900">
+              <div className="flex items-start gap-2.5">
+                <CloudUpload className="w-4 h-4 text-[#5B42C6] shrink-0 mt-0.5" />
+                <span>
+                  You have <strong>{localPendingCount}</strong> meeting(s) saved in your Local Browser Workspace. Sync them into your private cloud account?
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={syncingLocal}
+                onClick={handleSyncLocalToCloud}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {syncingLocal ? 'Syncing...' : 'Sync to Cloud'}
+              </button>
+            </div>
+          )}
+
           {dataError && (
             <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5 text-xs text-red-800">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
@@ -386,13 +642,19 @@ function SmartRecapApp() {
 
           {page === 'capture' && (
             <CapturePage
-              uid={user.uid}
-              emailVerified={user.emailVerified}
+              uid={activeUid}
+              workspaceMode={workspaceMode}
+              emailVerified={user ? user.emailVerified : true}
               serverHealth={serverHealth}
+              onSaveMeeting={(record, draftItems) => handleSaveMeeting(record, draftItems, [])}
               onSaved={async (newMeetingId) => {
                 await handleRefresh();
                 setSelectedMeetingId(newMeetingId);
                 setPage('meeting-detail');
+              }}
+              onOpenAuth={() => {
+                setAuthModalMode('signin');
+                setAuthModalOpen(true);
               }}
             />
           )}
@@ -409,10 +671,12 @@ function SmartRecapApp() {
 
           {page === 'meeting-detail' && selectedMeeting && (
             <MeetingDetailPage
-              uid={user.uid}
+              workspaceMode={workspaceMode}
               meeting={selectedMeeting}
               actionItems={selectedMeetingTasks}
               onBack={() => handleNavigate('library')}
+              onSaveMeeting={handleSaveMeeting}
+              onDeleteMeeting={handleDeleteMeeting}
               onUpdated={handleRefresh}
               onDeleted={async () => {
                 await handleRefresh();
@@ -437,9 +701,11 @@ function SmartRecapApp() {
 
           {page === 'tasks' && (
             <TasksPage
-              uid={user.uid}
               meetings={meetings}
               actionItems={actionItems}
+              onCreateTask={handleCreateTask}
+              onUpdateTask={handleUpdateTask}
+              onDeleteTask={handleDeleteTask}
               onRefresh={handleRefresh}
               onOpenMeeting={handleOpenMeeting}
             />
@@ -447,32 +713,53 @@ function SmartRecapApp() {
 
           {page === 'search' && (
             <MemorySearchPage
+              workspaceMode={workspaceMode}
               meetings={meetings}
               actionItems={actionItems}
               onOpenMeeting={handleOpenMeeting}
+              onOpenAuth={() => {
+                setAuthModalMode('signin');
+                setAuthModalOpen(true);
+              }}
             />
           )}
 
           {page === 'exports' && (
             <ExportsPage
-              uid={user.uid}
               meetings={meetings}
               actionItems={actionItems}
+              onImportBackup={handleImportBackup}
               onImported={handleRefresh}
             />
           )}
 
           {page === 'settings' && profile && (
             <SettingsPage
+              workspaceMode={workspaceMode}
               profile={profile}
               meetings={meetings}
               actionItems={actionItems}
               serverHealth={serverHealth}
+              onUpdateProfile={handleUpdateProfile}
+              onDeleteMeeting={handleDeleteMeeting}
+              onDeleteAllData={handleDeleteAllData}
               onRefresh={handleRefresh}
+              onOpenAuth={() => {
+                setAuthModalMode('signin');
+                setAuthModalOpen(true);
+              }}
             />
           )}
         </main>
       </div>
+
+      <AuthModal
+        open={authModalOpen}
+        initialMode={authModalMode}
+        onClose={() => setAuthModalOpen(false)}
+        onSuccess={() => setAuthModalOpen(false)}
+        onEnterLocal={handleEnterLocalWorkspace}
+      />
     </div>
   );
 }

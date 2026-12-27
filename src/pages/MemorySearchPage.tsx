@@ -2,26 +2,158 @@ import { useState, type FormEvent } from 'react';
 import { AlertCircle, ArrowUpRight, Loader2, Search } from 'lucide-react';
 import type { ActionItemRecord, MeetingRecord, MemorySearchResponse } from '../types';
 import { requestMemorySearch } from '../lib/aiClient';
+import { formatDateTime } from '../lib/validation';
 import { AiConsentModal } from '../components/AiConsentModal';
 
 interface MemorySearchPageProps {
+  workspaceMode: 'local' | 'cloud';
   meetings: MeetingRecord[];
   actionItems: ActionItemRecord[];
   onOpenMeeting: (meetingId: string) => void;
+  onOpenAuth?: () => void;
 }
 
 const EXAMPLE_QUESTIONS = [
-  'What did we decide about the product launch?',
-  'Who was responsible for the website redesign?',
+  'What did we decide about the project?',
+  'Who was responsible for the presentation?',
   'What tasks are still pending?',
-  'What did we discuss in the previous meeting?',
-  'Which decisions have not yet been confirmed?',
+  'What did we discuss in our previous meeting?',
+  'Which deadlines are approaching?',
+  'Did we previously discuss this problem?',
 ];
 
+function runLocalGroundedSearch(
+  question: string,
+  meetings: MeetingRecord[],
+  actionItems: ActionItemRecord[]
+): MemorySearchResponse {
+  const stopWords = new Set([
+    'what', 'did', 'we', 'the', 'about', 'for', 'who', 'was', 'are', 'still',
+    'have', 'has', 'not', 'yet', 'been', 'this', 'that', 'with', 'from', 'in',
+    'on', 'of', 'to', 'and', 'or', 'is', 'any', 'our', 'my',
+  ]);
+  const tokens = question
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !stopWords.has(w));
+
+  const refs: MemorySearchResponse['references'] = [];
+  const wantsPending = /pending|open|todo|task|action/i.test(question);
+  const wantsDecisions = /decid|decision|agreed|confirm/i.test(question);
+  const wantsDeadlines = /deadline|due|approaching|overdue/i.test(question);
+  const wantsPrevious = /previous meeting|last meeting|recent meeting/i.test(question);
+
+  if (wantsPrevious && meetings.length > 0) {
+    const latest = [...meetings].sort(
+      (a, b) => (new Date(b.dateTime).getTime() || 0) - (new Date(a.dateTime).getTime() || 0)
+    )[0];
+    return {
+      found: true,
+      answer: `Your most recent saved meeting is "${latest.title}" (${formatDateTime(latest.dateTime)}). ${latest.executiveSummary || 'Open the meeting below to view its notes and decisions.'}`,
+      references: [
+        {
+          meetingId: latest.id,
+          meetingTitle: latest.title,
+          meetingDate: formatDateTime(latest.dateTime),
+          excerpt: (latest.executiveSummary || latest.keyDiscussionPoints?.join('; ') || latest.transcript || '').slice(0, 260),
+        },
+      ],
+    };
+  }
+
+  if (wantsDeadlines) {
+    const withDeadlines = actionItems
+      .filter((t) => t.status !== 'Completed' && t.deadline && t.deadline.toLowerCase() !== 'not specified')
+      .sort((a, b) => (new Date(a.deadline).getTime() || 0) - (new Date(b.deadline).getTime() || 0));
+    if (withDeadlines.length > 0) {
+      return {
+        found: true,
+        answer: `Found ${withDeadlines.length} open action item(s) with deadlines in your saved meetings.`,
+        references: withDeadlines.slice(0, 10).map((t) => ({
+          meetingId: t.meetingId,
+          meetingTitle: t.meetingTitle,
+          meetingDate: formatDateTime(t.meetingDate),
+          excerpt: `${t.description} — Due: ${t.deadline} (Owner: ${t.assignee || 'Not specified'}, Status: ${t.status})`,
+        })),
+      };
+    }
+  }
+
+  for (const m of meetings) {
+    const linkedTasks = actionItems.filter((t) => t.meetingId === m.id);
+    const segments: string[] = [
+      m.title,
+      m.executiveSummary,
+      m.detailedSummary,
+      ...(m.keyDiscussionPoints || []),
+      ...(m.decisions || []).map((d) => `[${d.status}] ${d.text} ${d.rationale}`),
+      ...(m.unresolvedQuestions || []),
+      ...(m.risksAndBlockers || []),
+      ...linkedTasks.map((t) => `[${t.status}] ${t.description} (Owner: ${t.assignee})`),
+      m.transcript,
+    ].filter(Boolean);
+
+    if (wantsPending) {
+      const pending = linkedTasks.filter((t) => t.status !== 'Completed');
+      if (pending.length > 0 && tokens.length <= 2) {
+        refs.push({
+          meetingId: m.id,
+          meetingTitle: m.title,
+          meetingDate: formatDateTime(m.dateTime),
+          excerpt: pending.map((t) => `${t.description} (${t.status}, owner: ${t.assignee})`).join('; ').slice(0, 260),
+        });
+        continue;
+      }
+    }
+
+    if (wantsDecisions && (m.decisions || []).length > 0 && tokens.length <= 2) {
+      refs.push({
+        meetingId: m.id,
+        meetingTitle: m.title,
+        meetingDate: formatDateTime(m.dateTime),
+        excerpt: m.decisions.map((d) => `[${d.status}] ${d.text}`).join('; ').slice(0, 260),
+      });
+      continue;
+    }
+
+    const matchSeg = segments.find((seg) => {
+      const lower = seg.toLowerCase();
+      return tokens.length > 0 && tokens.some((tok) => lower.includes(tok));
+    });
+
+    if (matchSeg) {
+      refs.push({
+        meetingId: m.id,
+        meetingTitle: m.title,
+        meetingDate: formatDateTime(m.dateTime),
+        excerpt: matchSeg.slice(0, 260),
+      });
+    }
+  }
+
+  if (refs.length === 0) {
+    return {
+      found: false,
+      answer:
+        'That information was not found in your saved meetings. Try a specific topic, decision keyword, or participant name.',
+      references: [],
+    };
+  }
+
+  return {
+    found: true,
+    answer: `Found ${refs.length} matching meeting record(s) in your local workspace. Open any referenced meeting below to review the full context.`,
+    references: refs.slice(0, 12),
+  };
+}
+
 export function MemorySearchPage({
+  workspaceMode,
   meetings,
   actionItems,
   onOpenMeeting,
+  onOpenAuth,
 }: MemorySearchPageProps) {
   const [question, setQuestion] = useState('');
   const [consentOpen, setConsentOpen] = useState(false);
@@ -30,16 +162,19 @@ export function MemorySearchPage({
   const [notice, setNotice] = useState('');
   const [result, setResult] = useState<MemorySearchResponse | null>(null);
   const [lastAsked, setLastAsked] = useState('');
+  const [usedMode, setUsedMode] = useState<'local' | 'ai'>('local');
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setError('');
     setNotice('');
     if (question.trim().length < 2) {
-      setError('Please enter a question to search your meeting memory.');
+      setError('Please enter a question or keyword to search your meeting memory.');
       return;
     }
     if (meetings.length === 0) {
+      setUsedMode('local');
+      setLastAsked(question.trim());
       setResult({
         answer: 'You do not have any saved meetings yet. Capture and save a meeting first so SmartRecap can search your records.',
         found: false,
@@ -47,14 +182,21 @@ export function MemorySearchPage({
       });
       return;
     }
+    if (workspaceMode === 'local') {
+      setUsedMode('local');
+      setLastAsked(question.trim());
+      setResult(runLocalGroundedSearch(question.trim(), meetings, actionItems));
+      return;
+    }
     setConsentOpen(true);
   };
 
-  const runSearch = async () => {
+  const runAiSearch = async () => {
     setConsentOpen(false);
     setLoading(true);
     setError('');
     setNotice('');
+    setUsedMode('ai');
     setLastAsked(question.trim());
     try {
       const response = await requestMemorySearch({
@@ -74,11 +216,30 @@ export function MemorySearchPage({
   return (
     <div className="space-y-6 max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">AI Meeting Memory Search</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">Ask SmartRecap</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Ask natural-language questions grounded strictly in your saved meetings, decisions, and tasks.
+          {workspaceMode === 'local'
+            ? 'Grounded keyword and decision search across your saved browser meetings with meeting and date citations.'
+            : 'Ask questions about your meeting history. Every answer cites supporting meetings and never invents past facts.'}
         </p>
       </div>
+
+      {workspaceMode === 'local' && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-700">
+          <span>
+            Running <strong>Local Keyword Search</strong> inside this browser (nothing leaves your device). Sign in to unlock Gemini AI natural-language memory answers.
+          </span>
+          {onOpenAuth && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] rounded-lg hover:bg-[#1E293B] cursor-pointer whitespace-nowrap self-start sm:self-auto"
+            >
+              Sign In for AI Search
+            </button>
+          )}
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         <div className="relative">
@@ -87,7 +248,11 @@ export function MemorySearchPage({
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask a question about your past meetings..."
+            placeholder={
+              workspaceMode === 'local'
+                ? 'Search decisions, owners, topics, or keywords...'
+                : 'Ask a question about your past meetings...'
+            }
             className="w-full pl-10 pr-4 py-3 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5B42C6]/25 focus:border-[#5B42C6]"
           />
         </div>
@@ -102,7 +267,11 @@ export function MemorySearchPage({
             className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] disabled:opacity-60 cursor-pointer whitespace-nowrap"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-            {loading ? 'Searching...' : 'Ask Meeting Memory'}
+            {loading
+              ? 'Searching...'
+              : workspaceMode === 'local'
+                ? 'Search Saved Meetings'
+                : 'Ask SmartRecap'}
           </button>
         </div>
 
@@ -140,7 +309,9 @@ export function MemorySearchPage({
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
           <div>
             <p className="text-xs text-slate-500 mb-1">
-              Question: <span className="text-slate-700">{lastAsked || question}</span>
+              Query: <span className="text-slate-700">{lastAsked || question}</span>
+              <span aria-hidden="true"> · </span>
+              <span>{usedMode === 'ai' ? 'Gemini AI Search' : 'Local Keyword Search'}</span>
             </p>
             <p
               className={`text-xs font-semibold mb-2 ${
@@ -193,7 +364,7 @@ export function MemorySearchPage({
         open={consentOpen}
         purpose="memory-search"
         dataPreview={`Question: "${question.trim()}" across ${meetings.length} saved meeting(s)`}
-        onAccept={runSearch}
+        onAccept={runAiSearch}
         onDecline={() => {
           setConsentOpen(false);
           setNotice('Memory search cancelled. No meeting records were sent to Gemini AI.');

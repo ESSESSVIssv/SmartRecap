@@ -12,24 +12,35 @@ import {
   formatShortDate,
   isOverdue,
 } from '../lib/validation';
-import {
-  createStandaloneActionItem,
-  deleteActionItem,
-  updateActionItem,
-} from '../lib/firestoreService';
 
 interface TasksPageProps {
-  uid: string;
   meetings: MeetingRecord[];
   actionItems: ActionItemRecord[];
+  onCreateTask: (item: {
+    meetingId: string;
+    meetingTitle: string;
+    meetingDate: string;
+    description: string;
+    assignee: string;
+    deadline: string;
+    priority: ActionPriority;
+    status: ActionStatus;
+  }) => Promise<void>;
+  onUpdateTask: (
+    itemId: string,
+    updates: Partial<Pick<ActionItemRecord, 'description' | 'assignee' | 'deadline' | 'priority' | 'status' | 'evidenceQuote'>>
+  ) => Promise<void>;
+  onDeleteTask: (itemId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onOpenMeeting: (meetingId: string) => void;
 }
 
 export function TasksPage({
-  uid,
   meetings,
   actionItems,
+  onCreateTask,
+  onUpdateTask,
+  onDeleteTask,
   onRefresh,
   onOpenMeeting,
 }: TasksPageProps) {
@@ -83,7 +94,7 @@ export function TasksPage({
     setBusyId(item.id);
     setError('');
     try {
-      await updateActionItem(uid, item.id, { status: nextStatus });
+      await onUpdateTask(item.id, { status: nextStatus });
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update status.');
@@ -111,7 +122,7 @@ export function TasksPage({
     setBusyId(itemId);
     setError('');
     try {
-      await updateActionItem(uid, itemId, editDraft);
+      await onUpdateTask(itemId, editDraft);
       setEditingId(null);
       await onRefresh();
     } catch (err) {
@@ -125,7 +136,7 @@ export function TasksPage({
     setBusyId(itemId);
     setError('');
     try {
-      await deleteActionItem(uid, itemId);
+      await onDeleteTask(itemId);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete action item.');
@@ -148,7 +159,7 @@ export function TasksPage({
     }
     setBusyId('new');
     try {
-      await createStandaloneActionItem(uid, {
+      await onCreateTask({
         meetingId: targetMeeting.id,
         meetingTitle: targetMeeting.title,
         meetingDate: targetMeeting.dateTime,

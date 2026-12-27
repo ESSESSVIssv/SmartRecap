@@ -6,7 +6,6 @@ import {
   getHealthPayload,
   runMemorySearch,
   runSummarize,
-  runTranscribe,
   verifyAuthHeader,
 } from './api/_shared.ts';
 
@@ -29,7 +28,7 @@ async function requireAuth(
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '20mb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
     const result = getHealthPayload();
@@ -38,11 +37,6 @@ async function startServer() {
 
   app.post('/api/ai/summarize', requireAuth, async (req, res) => {
     const result = await runSummarize(req.body);
-    res.status(result.status).json(result.body);
-  });
-
-  app.post('/api/ai/transcribe', requireAuth, async (req, res) => {
-    const result = await runTranscribe(req.body);
     res.status(result.status).json(result.body);
   });
 

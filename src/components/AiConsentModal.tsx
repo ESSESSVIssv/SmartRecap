@@ -2,7 +2,7 @@ import { ShieldCheck, X } from 'lucide-react';
 
 interface AiConsentModalProps {
   open: boolean;
-  purpose: 'summarize' | 'transcribe' | 'memory-search';
+  purpose: 'summarize' | 'memory-search';
   dataPreview: string;
   onAccept: () => void;
   onDecline: () => void;
@@ -10,25 +10,19 @@ interface AiConsentModalProps {
 
 const COPY_BY_PURPOSE = {
   summarize: {
-    title: 'Consent to send transcript to Gemini AI',
-    whatIsSent: 'Your meeting title, date, category, listed participants, optional description, and the transcript text.',
+    title: 'Consent to send meeting text to Gemini AI',
+    whatIsSent: 'Your meeting title, date, category, listed participants, optional description, and the pasted meeting notes or transcript text.',
     whySent:
-      'To extract an editable structured summary, discussion points, confirmed vs. proposed decisions, action items, owners, deadlines, risks, and unresolved questions strictly from what you supplied.',
-    actionLabel: 'Agree and Generate Notes',
-  },
-  transcribe: {
-    title: 'Consent to transcribe audio with Gemini AI',
-    whatIsSent: 'The audio clip you recorded or uploaded (sent securely to our server and forwarded to Gemini transcription).',
-    whySent: 'To convert your meeting recording into an editable verbatim transcript before summary generation.',
-    actionLabel: 'Agree and Transcribe Audio',
+      'To extract an editable structured summary, discussion points, confirmed vs. proposed decisions, action items, responsible people, deadlines, unresolved questions, risks, and follow-ups strictly from the text you supplied.',
+    actionLabel: 'Agree and Analyze Notes',
   },
   'memory-search': {
     title: 'Consent to search your meeting records with Gemini AI',
     whatIsSent:
       'Your question along with summaries, decisions, action items, unresolved questions, risks, and transcript excerpts from your saved meetings.',
     whySent:
-      'To answer your natural-language question strictly from your stored meeting history with citations to meeting titles and dates.',
-    actionLabel: 'Agree and Search Memory',
+      'To answer your question strictly from your saved meeting history with citations to meeting titles and dates.',
+    actionLabel: 'Agree and Ask SmartRecap',
   },
 };
 

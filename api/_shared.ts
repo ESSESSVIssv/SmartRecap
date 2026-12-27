@@ -51,14 +51,6 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-function getAudioAiClient(): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey: getApiKey() || 'MISSING_KEY_PLACEHOLDER',
-    apiVersion: 'v1beta',
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
-
 // Lightweight Firebase ID token verification using Google's public x509 certificates.
 let cachedCerts: Record<string, string> = {};
 let certsExpireAt = 0;
@@ -186,7 +178,7 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
   if (lower.includes('timeout') || lower.includes('deadline')) {
     return {
       status: 504,
-      message: 'Gemini AI request timed out. Please retry with a shorter transcript or audio clip.',
+      message: 'Gemini AI request timed out. Please retry with shorter meeting notes or transcript.',
     };
   }
   return {
@@ -208,20 +200,6 @@ function parseJsonResponse<T>(rawText: string | undefined): T {
   return JSON.parse(cleaned) as T;
 }
 
-const ALLOWED_AUDIO_MIME_TYPES = new Set([
-  'audio/webm',
-  'audio/webm;codecs=opus',
-  'audio/mp4',
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/wav',
-  'audio/x-wav',
-  'audio/ogg',
-  'audio/m4a',
-  'audio/x-m4a',
-  'audio/flac',
-]);
-
 export function getHealthPayload(): JsonResult {
   return {
     status: 200,
@@ -229,7 +207,6 @@ export function getHealthPayload(): JsonResult {
       ok: true,
       aiConfigured: Boolean(getApiKey()),
       summaryModel: 'gemini-helium',
-      transcriptionModel: 'gemini-3.5-transcribe',
       storage: 'Firebase Firestore',
       authConfigured: Boolean(getFirebaseProjectId()),
     },
@@ -421,92 +398,6 @@ STRICT GROUNDING RULES:
   }
 }
 
-export async function runTranscribe(bodyInput: unknown): Promise<JsonResult> {
-  if (!getApiKey()) {
-    return {
-      status: 503,
-      body: {
-        error:
-          'Gemini AI is not configured on this server. Add GEMINI_API_KEY in your environment variables to transcribe audio.',
-      },
-    };
-  }
-
-  const body = (bodyInput || {}) as {
-    audioBase64?: unknown;
-    mimeType?: unknown;
-    consentAccepted?: unknown;
-  };
-
-  if (body.consentAccepted !== true) {
-    return {
-      status: 400,
-      body: {
-        error: 'Explicit user consent is required before sending audio to Gemini AI for transcription.',
-      },
-    };
-  }
-
-  const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
-  const rawMime = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
-  const normalizedMime = rawMime.split(';')[0].trim();
-
-  if (!audioBase64 || audioBase64.length < 32) {
-    return { status: 400, body: { error: 'Audio data is empty or invalid.' } };
-  }
-  if (audioBase64.length > 18 * 1024 * 1024) {
-    return {
-      status: 400,
-      body: {
-        error: 'Audio file is too large (max ~13 MB binary). Please upload a smaller clip or paste a transcript.',
-      },
-    };
-  }
-  if (!ALLOWED_AUDIO_MIME_TYPES.has(rawMime) && !ALLOWED_AUDIO_MIME_TYPES.has(normalizedMime)) {
-    return {
-      status: 400,
-      body: {
-        error: `Unsupported audio format (${rawMime || 'unknown'}). Use MP3, WAV, WebM, M4A, OGG, or FLAC.`,
-      },
-    };
-  }
-
-  try {
-    const interaction = await getAudioAiClient().interactions.create({
-      model: 'gemini-3.5-transcribe',
-      input: [
-        {
-          type: 'audio',
-          data: audioBase64,
-          mime_type:
-            normalizedMime === 'audio/m4a' || normalizedMime === 'audio/x-m4a'
-              ? 'audio/mp4'
-              : normalizedMime,
-        },
-        {
-          type: 'text',
-          text: 'Transcribe this meeting audio verbatim. Separate distinct speakers clearly when audible (e.g., Speaker 1, Speaker 2). Do not invent or summarize anything.',
-        },
-      ],
-      store: false,
-    });
-
-    const transcript = (interaction.output_text || '').trim();
-    if (!transcript) {
-      return {
-        status: 422,
-        body: {
-          error: 'No speech could be detected in the audio. Please verify microphone input or try another recording.',
-        },
-      };
-    }
-    return { status: 200, body: { transcript, model: 'gemini-3.5-transcribe' } };
-  } catch (err) {
-    const mapped = mapGeminiError(err);
-    return { status: mapped.status, body: { error: mapped.message } };
-  }
-}
-
 export async function runMemorySearch(bodyInput: unknown): Promise<JsonResult> {
   if (!getApiKey()) {
     return {
@@ -570,13 +461,13 @@ export async function runMemorySearch(bodyInput: unknown): Promise<JsonResult> {
     };
   });
 
-  const systemInstruction = `You are SmartRecap Memory Search. Answer the user's question ONLY using the provided meeting records.
+  const systemInstruction = `You are Ask SmartRecap, a careful meeting memory assistant. Answer the user's question ONLY using the provided saved meeting records.
 
 STRICT RULES:
-1. Never invent, extrapolate, or assume facts not explicitly present in the provided records.
-2. Always cite the exact meetingTitle and meetingDate in references when answering.
-3. If the answer cannot be verified from the records, set found to false and clearly state that the information is not found in the stored meeting records.
-4. Distinguish confirmed decisions from proposed/tentative items.`;
+1. Never invent, extrapolate, or assume historical meeting facts not explicitly present in the provided records.
+2. Always cite the exact meetingTitle and meetingDate in references for every supporting meeting.
+3. If the answer is unavailable or cannot be verified from the saved meetings, set found to false and clearly state that the information was not found in saved meetings.
+4. Distinguish confirmed decisions from proposed/tentative items and note any ambiguous information.`;
 
   try {
     const interaction = await getAiClient().interactions.create({

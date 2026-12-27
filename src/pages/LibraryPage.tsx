@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpDown, Plus, Search } from 'lucide-react';
-import type { ActionItemRecord, MeetingRecord, MeetingStatus } from '../types';
-import { formatDateTime, MEETING_STATUSES } from '../lib/validation';
+import type { ActionItemRecord, MeetingCategory, MeetingRecord, MeetingStatus } from '../types';
+import { formatDateTime, MEETING_CATEGORIES, MEETING_STATUSES } from '../lib/validation';
 
 interface LibraryPageProps {
   meetings: MeetingRecord[];
@@ -20,6 +20,7 @@ export function LibraryPage({
 }: LibraryPageProps) {
   const [queryText, setQueryText] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | MeetingStatus>('All');
+  const [categoryFilter, setCategoryFilter] = useState<'All' | MeetingCategory>('All');
   const [participantFilter, setParticipantFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -43,6 +44,7 @@ export function LibraryPage({
 
     const list = meetings.filter((m) => {
       if (statusFilter !== 'All' && m.status !== statusFilter) return false;
+      if (categoryFilter !== 'All' && m.category !== categoryFilter) return false;
 
       if (p) {
         const hasParticipant = m.participants.some((name) => name.toLowerCase().includes(p));
@@ -60,11 +62,15 @@ export function LibraryPage({
         const linkedTasks = tasksByMeeting.get(m.id) || [];
         const haystack = [
           m.title,
+          m.category,
+          m.participants.join(' '),
           m.description,
           m.transcript,
           m.executiveSummary,
           m.detailedSummary,
           ...(m.decisions || []).map((d) => `${d.text} ${d.rationale}`),
+          ...(m.unresolvedQuestions || []),
+          ...(m.risksAndBlockers || []),
           ...linkedTasks.map((t) => `${t.description} ${t.assignee}`),
         ]
           .join(' ')
@@ -80,15 +86,15 @@ export function LibraryPage({
       const tb = new Date(b.dateTime).getTime() || 0;
       return sortOrder === 'newest' ? tb - ta : ta - tb;
     });
-  }, [meetings, tasksByMeeting, queryText, statusFilter, participantFilter, dateFrom, dateTo, sortOrder]);
+  }, [meetings, tasksByMeeting, queryText, statusFilter, categoryFilter, participantFilter, dateFrom, dateTo, sortOrder]);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">Meeting Memory Library</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">Meeting Memory</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Search titles, transcripts, decisions, and linked action items across your archive.
+            Search titles, participants, notes, decisions, unresolved questions, and tasks across saved meetings.
           </p>
         </div>
         <button
@@ -97,7 +103,7 @@ export function LibraryPage({
           className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
-          Capture Meeting
+          New Meeting
         </button>
       </div>
 
@@ -109,12 +115,26 @@ export function LibraryPage({
             type="search"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
-            placeholder="Search by meeting title, transcript, decision, or action item..."
+            placeholder="Search by meeting title, participant, decision, unresolved question, or task..."
             className="w-full pl-9 pr-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5B42C6]/25 focus:border-[#5B42C6]"
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <select
+            aria-label="Filter by category"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value as 'All' | MeetingCategory)}
+            className="px-3 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-lg"
+          >
+            <option value="All">All categories</option>
+            {MEETING_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+
           <select
             aria-label="Filter by status"
             value={statusFilter}
@@ -176,8 +196,8 @@ export function LibraryPage({
             </p>
             <p className="text-xs text-slate-500 mt-1 mb-5">
               {meetings.length === 0
-                ? 'Capture and save a meeting to start building your searchable memory.'
-                : 'Try adjusting your search keywords, date range, or status filter.'}
+                ? 'Create and save a meeting to start building your searchable memory.'
+                : 'Try adjusting your search keywords, category, date range, or status filter.'}
             </p>
             {meetings.length === 0 && (
               <button
@@ -186,7 +206,7 @@ export function LibraryPage({
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0F172A] rounded-lg hover:bg-[#1E293B] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Capture First Meeting
+                Create First Meeting
               </button>
             )}
           </div>
@@ -229,10 +249,16 @@ export function LibraryPage({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs text-slate-500 shrink-0 font-mono tabular-nums">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 shrink-0 font-mono tabular-nums">
                       <span>{m.decisions?.length || 0} decisions</span>
                       <span aria-hidden="true">·</span>
                       <span>{linkedCount} tasks</span>
+                      {(m.unresolvedQuestions?.length || 0) > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{m.unresolvedQuestions.length} open</span>
+                        </>
+                      )}
                     </div>
                   </div>
 

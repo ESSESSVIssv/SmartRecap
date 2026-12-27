@@ -40,34 +40,6 @@ export async function requestMeetingSummary(input: {
   return data;
 }
 
-export async function requestAudioTranscription(input: {
-  audioBase64: string;
-  mimeType: string;
-  consentAccepted: boolean;
-}): Promise<{ transcript: string; model: string }> {
-  const token = await getCurrentIdToken();
-  const resp = await fetch('/api/ai/transcribe', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(input),
-  });
-  const data = (await resp.json().catch(() => ({}))) as {
-    transcript?: string;
-    model?: string;
-    error?: string;
-  };
-  if (!resp.ok) {
-    throw new Error(data.error || `Audio transcription failed (HTTP ${resp.status}).`);
-  }
-  return {
-    transcript: data.transcript || '',
-    model: data.model || 'gemini-3.5-transcribe',
-  };
-}
-
 export async function requestMemorySearch(input: {
   question: string;
   meetings: MeetingRecord[];

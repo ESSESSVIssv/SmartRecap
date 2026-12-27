@@ -13,14 +13,6 @@ interface DashboardPageProps {
   onGoToLibrary: () => void;
 }
 
-function getStartOfWeek(): number {
-  const now = new Date();
-  const day = now.getDay();
-  const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-  const monday = new Date(now.getFullYear(), now.getMonth(), diff, 0, 0, 0, 0);
-  return monday.getTime();
-}
-
 export function DashboardPage({
   meetings,
   actionItems,
@@ -31,16 +23,15 @@ export function DashboardPage({
   onGoToLibrary,
 }: DashboardPageProps) {
   const metrics = useMemo(() => {
-    const weekStart = getStartOfWeek();
-    const meetingsThisWeek = meetings.filter((m) => {
-      const ts = new Date(m.dateTime).getTime();
-      return Number.isFinite(ts) && ts >= weekStart;
-    }).length;
+    const totalDecisions = meetings.reduce(
+      (sum, m) => sum + (m.status === 'Saved' ? m.decisions?.length || 0 : 0),
+      0
+    );
     const pendingTasks = actionItems.filter((t) => t.status !== 'Completed').length;
     const completedTasks = actionItems.filter((t) => t.status === 'Completed').length;
     return {
       totalMeetings: meetings.length,
-      meetingsThisWeek,
+      totalDecisions,
       pendingTasks,
       completedTasks,
     };
@@ -120,7 +111,7 @@ export function DashboardPage({
           className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
-          Quick Capture Meeting
+          New Meeting
         </button>
       </div>
 
@@ -128,9 +119,9 @@ export function DashboardPage({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[
           { label: 'Total meetings', value: metrics.totalMeetings },
-          { label: 'Meetings this week', value: metrics.meetingsThisWeek },
+          { label: 'Total decisions', value: metrics.totalDecisions },
           { label: 'Pending action items', value: metrics.pendingTasks },
-          { label: 'Completed action items', value: metrics.completedTasks },
+          { label: 'Completed tasks', value: metrics.completedTasks },
         ].map((stat) => (
           <div key={stat.label} className="bg-white border border-slate-200 rounded-xl p-5">
             <p className="text-xs font-medium text-slate-500">{stat.label}</p>
@@ -152,7 +143,7 @@ export function DashboardPage({
                 onClick={onGoToLibrary}
                 className="inline-flex items-center gap-1 text-xs font-medium text-[#5B42C6] hover:underline cursor-pointer whitespace-nowrap"
               >
-                View library
+                View memory
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
@@ -163,7 +154,7 @@ export function DashboardPage({
               <Calendar className="w-8 h-8 text-slate-300 mx-auto mb-3" />
               <p className="text-sm font-medium text-[#0F172A]">No meetings saved yet</p>
               <p className="text-xs text-slate-500 mt-1 mb-5 max-w-sm mx-auto">
-                Capture your first meeting by recording audio, uploading a clip, or pasting a transcript.
+                Create your first meeting by pasting meeting notes or a text transcript.
               </p>
               <button
                 type="button"
@@ -171,7 +162,7 @@ export function DashboardPage({
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0F172A] rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Capture First Meeting
+                Create First Meeting
               </button>
             </div>
           ) : (
@@ -276,7 +267,7 @@ export function DashboardPage({
         {recentDecisions.length === 0 ? (
           <div className="px-6 py-10 text-center">
             <p className="text-sm text-slate-500">
-              No decisions recorded yet. Decisions extracted and approved during meeting review appear here.
+              No decisions saved yet. Text decision records approved during meeting review appear here.
             </p>
           </div>
         ) : (

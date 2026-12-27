@@ -133,7 +133,6 @@ export interface ServerHealth {
   ok: boolean;
   aiConfigured: boolean;
   summaryModel: string;
-  transcriptionModel: string;
   storage: string;
   authConfigured: boolean;
 }

@@ -105,16 +105,6 @@ export function formatDateTime(dateStr: string): string {
   });
 }
 
-export function formatDuration(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds || 0));
-  const hrs = Math.floor(safe / 3600);
-  const mins = Math.floor((safe % 3600) / 60);
-  const secs = safe % 60;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  if (hrs > 0) return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
-  return `${pad(mins)}:${pad(secs)}`;
-}
-
 export function toLocalDateTimeInput(date = new Date()): string {
   const offset = date.getTimezoneOffset();
   const local = new Date(date.getTime() - offset * 60000);

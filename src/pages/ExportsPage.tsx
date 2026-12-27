@@ -9,16 +9,15 @@ import {
   triggerFileDownload,
 } from '../lib/exportUtils';
 import { formatShortDate, validateBackupJson } from '../lib/validation';
-import { importBackupRecords } from '../lib/firestoreService';
 
 interface ExportsPageProps {
-  uid: string;
   meetings: MeetingRecord[];
   actionItems: ActionItemRecord[];
+  onImportBackup: (backup: SmartRecapBackup) => Promise<{ importedMeetings: number; importedTasks: number }>;
   onImported: () => Promise<void>;
 }
 
-export function ExportsPage({ uid, meetings, actionItems, onImported }: ExportsPageProps) {
+export function ExportsPage({ meetings, actionItems, onImportBackup, onImported }: ExportsPageProps) {
   const [selectedMeetingId, setSelectedMeetingId] = useState(meetings[0]?.id || '');
   const [pendingBackup, setPendingBackup] = useState<SmartRecapBackup | null>(null);
   const [importing, setImporting] = useState(false);
@@ -95,7 +94,7 @@ export function ExportsPage({ uid, meetings, actionItems, onImported }: ExportsP
     setError('');
     setNotice('');
     try {
-      const res = await importBackupRecords(uid, pendingBackup);
+      const res = await onImportBackup(pendingBackup);
       setPendingBackup(null);
       await onImported();
       setNotice(

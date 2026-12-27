@@ -16,6 +16,7 @@ interface AuthModalProps {
   initialMode: 'signin' | 'signup';
   onClose: () => void;
   onSuccess: () => void;
+  onEnterLocal: () => void;
 }
 
 function mapFirebaseAuthError(err: unknown): { code: string; message: string } {
@@ -70,7 +71,7 @@ function mapFirebaseAuthError(err: unknown): { code: string; message: string } {
   }
 }
 
-export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalProps) {
+export function AuthModal({ open, initialMode, onClose, onSuccess, onEnterLocal }: AuthModalProps) {
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -255,7 +256,14 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
                 </div>
               )}
               {errorCode === 'auth/unauthorized-domain' && (
-                <div className="space-y-2 pl-6">
+                <div className="space-y-2.5 pl-6">
+                  <button
+                    type="button"
+                    onClick={onEnterLocal}
+                    className="w-full px-3 py-2 text-xs font-medium text-white bg-[#5B42C6] rounded-md hover:bg-[#4A33AC] cursor-pointer"
+                  >
+                    Continue in Local Workspace Now (No Sign-In Needed)
+                  </button>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -276,7 +284,7 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
                     </a>
                   </div>
                   <p className="text-[11px] text-red-700 leading-relaxed">
-                    Google Sign-In is blocked by Firebase until <span className="font-mono font-medium">{currentHost}</span> is added in project <span className="font-mono font-medium">{activeFirebaseProjectId}</span> (no <span className="font-mono">https://</span>). You can also sign in with Email &amp; Password below if enabled in Firebase.
+                    Google Sign-In is blocked by Firebase until <span className="font-mono font-medium">{currentHost}</span> is added in project <span className="font-mono font-medium">{activeFirebaseProjectId}</span> (no <span className="font-mono">https://</span>).
                   </p>
                 </div>
               )}
@@ -395,31 +403,40 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
             </button>
           </form>
 
-          <p className="text-xs text-center text-slate-500">
-            {mode === 'signup' ? (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('signin')}
-                  className="font-medium text-[#5B42C6] hover:underline cursor-pointer"
-                >
-                  Sign In
-                </button>
-              </>
-            ) : (
-              <>
-                New to SmartRecap?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('signup')}
-                  className="font-medium text-[#5B42C6] hover:underline cursor-pointer"
-                >
-                  Create Account
-                </button>
-              </>
-            )}
-          </p>
+          <div className="pt-3 border-t border-slate-100 text-center space-y-2">
+            <button
+              type="button"
+              onClick={onEnterLocal}
+              className="w-full px-4 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+            >
+              Use Local Workspace (Browser-Only, No Login)
+            </button>
+            <p className="text-xs text-slate-500">
+              {mode === 'signup' ? (
+                <>
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signin')}
+                    className="font-medium text-[#5B42C6] hover:underline cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                </>
+              ) : (
+                <>
+                  New to SmartRecap?{' '}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signup')}
+                    className="font-medium text-[#5B42C6] hover:underline cursor-pointer"
+                  >
+                    Create Account
+                  </button>
+                </>
+              )}
+            </p>
+          </div>
         </div>
       </div>
     </div>

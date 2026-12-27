@@ -1,7 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { signOut } from 'firebase/auth';
 import { AlertCircle, CheckCircle2, Download, Loader2, Trash2 } from 'lucide-react';
-import { auth } from '../lib/firebase';
 import type {
   ActionItemRecord,
   MeetingRecord,
@@ -9,27 +7,34 @@ import type {
   UserProfile,
 } from '../types';
 import { buildBackupPayload, triggerFileDownload } from '../lib/exportUtils';
-import {
-  deleteAllUserData,
-  deleteMeetingAndItems,
-  updateUserProfile,
-} from '../lib/firestoreService';
 import { formatShortDate } from '../lib/validation';
 
 interface SettingsPageProps {
+  workspaceMode: 'local' | 'cloud';
   profile: UserProfile;
   meetings: MeetingRecord[];
   actionItems: ActionItemRecord[];
   serverHealth: ServerHealth | null;
+  onUpdateProfile: (
+    updates: Partial<Pick<UserProfile, 'displayName' | 'roleTitle' | 'organization' | 'aiConsentAcknowledged'>>
+  ) => Promise<void>;
+  onDeleteMeeting: (meetingId: string, linkedItemIds: string[]) => Promise<void>;
+  onDeleteAllData: () => Promise<void>;
   onRefresh: () => Promise<void>;
+  onOpenAuth?: () => void;
 }
 
 export function SettingsPage({
+  workspaceMode,
   profile,
   meetings,
   actionItems,
   serverHealth,
+  onUpdateProfile,
+  onDeleteMeeting,
+  onDeleteAllData,
   onRefresh,
+  onOpenAuth,
 }: SettingsPageProps) {
   const [displayName, setDisplayName] = useState(profile.displayName || '');
   const [roleTitle, setRoleTitle] = useState(profile.roleTitle || '');
@@ -51,7 +56,7 @@ export function SettingsPage({
     setNotice('');
     setSavingProfile(true);
     try {
-      await updateUserProfile(profile.uid, {
+      await onUpdateProfile({
         displayName: displayName.trim() || profile.displayName,
         roleTitle: roleTitle.trim(),
         organization: organization.trim(),
@@ -79,7 +84,7 @@ export function SettingsPage({
     try {
       for (const id of selectedIds) {
         const linked = actionItems.filter((t) => t.meetingId === id).map((t) => t.id);
-        await deleteMeetingAndItems(profile.uid, id, linked);
+        await onDeleteMeeting(id, linked);
       }
       setSelectedIds([]);
       await onRefresh();
@@ -106,9 +111,7 @@ export function SettingsPage({
     setWiping(true);
     setError('');
     try {
-      await deleteAllUserData(profile.uid);
-      localStorage.removeItem(`smartrecap_draft_${profile.uid}`);
-      await signOut(auth);
+      await onDeleteAllData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete account data.');
       setWiping(false);
@@ -120,7 +123,7 @@ export function SettingsPage({
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">Settings &amp; Privacy</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Manage your profile, inspect storage and AI status, export data, or delete records permanently.
+          Manage your workspace profile, inspect storage and AI status, export data, or delete records permanently.
         </p>
       </div>
 
@@ -155,9 +158,9 @@ export function SettingsPage({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Email address</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Account / Storage</label>
             <input
-              type="email"
+              type="text"
               value={profile.email}
               disabled
               className="w-full px-3 py-2 text-sm bg-slate-50 text-slate-500 border border-slate-200 rounded-lg"
@@ -196,8 +199,25 @@ export function SettingsPage({
 
       {/* AI Configuration Status & Data Storage Explanation */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-        <h2 className="text-sm font-semibold text-[#0F172A]">AI processing &amp; data storage</h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-[#0F172A]">AI processing &amp; data storage</h2>
+          {workspaceMode === 'local' && onOpenAuth && (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="px-3 py-1.5 text-xs font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] cursor-pointer whitespace-nowrap self-start sm:self-auto"
+            >
+              Sign In for Cloud Sync &amp; AI
+            </button>
+          )}
+        </div>
         <div className="divide-y divide-slate-100 text-xs">
+          <div className="py-2.5 flex items-center justify-between gap-4">
+            <span className="text-slate-600">Active storage mode</span>
+            <span className="text-slate-900 font-semibold">
+              {workspaceMode === 'local' ? 'Local Browser Storage (no cloud sync)' : 'Firebase Firestore (per-user cloud sync)'}
+            </span>
+          </div>
           <div className="py-2.5 flex items-center justify-between gap-4">
             <span className="text-slate-600">Server-side Gemini AI status</span>
             <span
@@ -208,32 +228,28 @@ export function SettingsPage({
               {serverHealth === null
                 ? 'Checking...'
                 : serverHealth.aiConfigured
-                  ? 'Configured'
-                  : 'Needs GEMINI_API_KEY in Settings > Secrets'}
+                  ? 'Configured on server'
+                  : 'Needs GEMINI_API_KEY in environment variables'}
             </span>
           </div>
           <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Primary summary &amp; search model</span>
+            <span className="text-slate-600">Gemini analysis &amp; search model</span>
             <span className="font-mono text-slate-800">{serverHealth?.summaryModel || 'gemini-helium'}</span>
-          </div>
-          <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Audio transcription model</span>
-            <span className="font-mono text-slate-800">
-              {serverHealth?.transcriptionModel || 'gemini-3.5-transcribe'}
-            </span>
-          </div>
-          <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Primary cloud storage</span>
-            <span className="text-slate-800 font-medium">Firebase Firestore (per-user isolated)</span>
           </div>
         </div>
 
         <div className="pt-2 space-y-2 text-xs text-slate-600 leading-relaxed">
+          {workspaceMode === 'local' ? (
+            <p>
+              <strong>Local mode disclosure:</strong> Your meetings, action items, and drafts are stored strictly in this browser&apos;s <span className="font-mono">localStorage</span>. Nothing is uploaded to any server. Remember to download a JSON backup from Reports &amp; Export before clearing browser data or switching devices.
+            </p>
+          ) : (
+            <p>
+              <strong>Cloud mode disclosure:</strong> Approved meetings, action items, and profile data are stored in Google Firebase Firestore under your private user ID, protected by security rules. Unsaved drafts stay temporarily in your browser for refresh recovery.
+            </p>
+          )}
           <p>
-            <strong>Storage disclosure:</strong> SmartRecap is <em>not</em> local-only. Approved meetings, action items, and profile data are stored in Google Firebase Firestore under your private user ID, protected by strict security rules so other accounts cannot read or modify them. Unsaved meeting drafts are stored temporarily in your browser&apos;s <span className="font-mono">localStorage</span> solely to recover work if you refresh unexpectedly.
-          </p>
-          <p>
-            <strong>AI processing &amp; retention:</strong> Transcripts, audio clips, and search queries are only sent to Gemini AI through SmartRecap&apos;s backend server after you accept the consent screen. API credentials stay exclusively on the server, and every request passes <span className="font-mono">store: false</span> for stateless processing so end-user inputs are not retained in Gemini interaction sessions.
+            <strong>AI processing &amp; retention:</strong> Server-side Gemini AI calls require sign-in and explicit consent before sending any meeting text, with stateless processing (<span className="font-mono">store: false</span>) so inputs are not retained in AI session history.
           </p>
         </div>
       </section>
@@ -272,9 +288,7 @@ export function SettingsPage({
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            {deletingSelected
-              ? 'Deleting...'
-              : `Delete Selected (${selectedIds.length})`}
+            {deletingSelected ? 'Deleting...' : `Delete Selected (${selectedIds.length})`}
           </button>
         </div>
 
@@ -301,12 +315,17 @@ export function SettingsPage({
         )}
       </section>
 
-      {/* Permanently delete account data */}
+      {/* Permanently delete all data */}
       <section className="bg-white border border-red-200 rounded-xl p-6 space-y-4">
         <div>
-          <h2 className="text-sm font-semibold text-red-900">Permanently delete account data</h2>
+          <h2 className="text-sm font-semibold text-red-900">
+            {workspaceMode === 'local' ? 'Clear all local workspace data' : 'Permanently delete account data'}
+          </h2>
           <p className="text-xs text-slate-600 mt-1">
-            Erases your profile document, all meetings, all action items, and local browser drafts, then signs you out. This action cannot be reversed.
+            {workspaceMode === 'local'
+              ? 'Erases all meetings, action items, profile info, and drafts stored in this browser.'
+              : 'Erases your profile document, all meetings, all action items, and local browser drafts, then signs you out.'}{' '}
+            This action cannot be reversed.
           </p>
         </div>
 

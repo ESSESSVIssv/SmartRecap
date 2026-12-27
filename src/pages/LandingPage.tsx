@@ -1,15 +1,16 @@
 import { useState } from 'react';
-import { ArrowRight, CheckSquare, FileText, Mic, Search, Shield } from 'lucide-react';
+import { ArrowRight, CheckSquare, FileText, FolderOpen, Search, Shield } from 'lucide-react';
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signin' | 'signup') => void;
+  onEnterLocal: () => void;
 }
 
 const HERO_IMAGE = '/src/assets/images/hero_meeting_memory_1798394673976.jpg';
 const WORKSPACE_IMAGE = '/src/assets/images/workspace_desk_editorial_1798394674142.jpg';
 const PRIVACY_IMAGE = '/src/assets/images/privacy_vault_editorial_1798394674334.jpg';
 
-export function LandingPage({ onOpenAuth }: LandingPageProps) {
+export function LandingPage({ onOpenAuth, onEnterLocal }: LandingPageProps) {
   const [heroBroken, setHeroBroken] = useState(false);
   const [workspaceBroken, setWorkspaceBroken] = useState(false);
   const [privacyBroken, setPrivacyBroken] = useState(false);
@@ -66,16 +67,16 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
                 Turn every conversation into a searchable record of decisions.
               </h1>
               <p className="text-base text-slate-600 leading-relaxed max-w-xl mb-8">
-                SmartRecap captures meetings via microphone recording, uploaded audio, or pasted transcripts, extracts grounded summaries and action items with explicit AI consent, and stores approved records privately in your account so nothing important gets lost or re-debated.
+                SmartRecap turns pasted meeting notes and transcripts into a structured, searchable memory of decisions, owners, and deadlines—with explicit AI consent before analysis and review before anything is saved.
               </p>
 
-              <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => onOpenAuth('signup')}
+                  onClick={onEnterLocal}
                   className="inline-flex items-center gap-2 px-6 py-3 text-sm font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Create Free Account
+                  Open Local Workspace
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <button
@@ -83,9 +84,12 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
                   onClick={() => onOpenAuth('signin')}
                   className="px-6 py-3 text-sm font-medium text-[#0F172A] bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Sign In
+                  Sign In for Cloud Sync
                 </button>
               </div>
+              <p className="text-xs text-slate-500 mt-3">
+                Local Workspace works instantly in this browser with no account required.
+              </p>
 
               <div className="mt-10 pt-6 border-t border-slate-200 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500">
                 <span>Startup teams</span>
@@ -134,13 +138,13 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
               {[
                 {
                   num: '01.',
-                  title: 'Capture or paste',
-                  body: 'Record directly through your browser microphone with pause and resume, upload a supported audio clip, or paste an existing transcript. Drafts auto-save locally if you refresh.',
+                  title: 'Paste notes or transcript',
+                  body: 'Create a meeting with title, date, participants, and category, then paste raw notes, minutes, or a text transcript. Drafts auto-save in this browser if you refresh.',
                 },
                 {
                   num: '02.',
                   title: 'Review AI consent',
-                  body: 'Before any audio or text is processed by Gemini AI, a clear consent screen explains exactly what leaves your device and why.',
+                  body: 'Before any meeting text is processed by Gemini AI, a clear consent screen explains exactly what leaves your device and why.',
                 },
                 {
                   num: '03.',
@@ -172,15 +176,15 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
                   {!workspaceBroken ? (
                     <img
                       src={WORKSPACE_IMAGE}
-                      alt="Minimalist desk with dark navy notebook, microphone, and laptop"
+                      alt="Minimalist desk with dark navy notebook and laptop for structured meeting notes"
                       referrerPolicy="no-referrer"
                       onError={() => setWorkspaceBroken(true)}
                       className="w-full h-full object-cover"
                     />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center p-8 bg-slate-100 text-slate-700">
-                      <Mic className="w-8 h-8 mb-2" />
-                      <p className="text-sm font-medium">Real microphone capture &amp; review</p>
+                      <FileText className="w-8 h-8 mb-2" />
+                      <p className="text-sm font-medium">Text-first notes &amp; review</p>
                     </div>
                   )}
                 </div>
@@ -199,11 +203,11 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
 
                 <div className="bg-white border border-slate-200 rounded-xl p-6">
                   <div className="flex items-center gap-2.5 text-[#0F172A] mb-2">
-                    <Mic className="w-4 h-4 text-[#5B42C6]" />
-                    <h3 className="text-base font-semibold">Real audio capture</h3>
+                    <FolderOpen className="w-4 h-4 text-[#5B42C6]" />
+                    <h3 className="text-base font-semibold">Searchable meeting archive</h3>
                   </div>
                   <p className="text-sm text-slate-600 leading-relaxed">
-                    Uses your actual browser MediaRecorder API with start, pause, resume, stop, live duration, and clear handling for denied permissions or unsupported devices.
+                    Filter saved meetings by category, date, participant, or status—and search across titles, notes, decisions, unresolved questions, and tasks.
                   </p>
                 </div>
 
@@ -249,11 +253,11 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
                   <span>Example questions you can ask once your meetings are saved</span>
                 </div>
                 {[
-                  'What did we decide about the product launch?',
-                  'Who was responsible for the website redesign?',
+                  'What did we decide about the project?',
+                  'Who was responsible for the presentation?',
                   'What tasks are still pending?',
-                  'What did we discuss in the previous meeting?',
-                  'Which decisions still need confirmation?',
+                  'What did we discuss in our previous meeting?',
+                  'Which deadlines are approaching?',
                 ].map((q) => (
                   <div
                     key={q}
@@ -280,7 +284,7 @@ export function LandingPage({ onOpenAuth }: LandingPageProps) {
                   Explicit consent, strict account isolation, and full portability.
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
-                  SmartRecap stores your approved meetings and tasks in a private Firebase Firestore workspace scoped strictly to your signed-in account. Unsaved capture drafts stay in your browser&apos;s local storage for crash recovery. Server-side Gemini AI calls only run after you accept the consent screen and request stateless processing so inputs are not retained by the AI session layer.
+                  SmartRecap supports both a zero-login Local Browser Workspace (stored in <span className="font-mono">localStorage</span>) and private Firebase Firestore cloud sync scoped strictly to your signed-in account. Unsaved drafts stay in your browser for refresh recovery. Server-side Gemini AI calls only run after you accept the consent screen and request stateless processing so inputs are not retained by the AI session layer.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4">
                   <div className="pt-4 border-t border-slate-200">

@@ -2,7 +2,7 @@
 
 Your meetings. Your decisions. Your memory.
 
-SmartRecap is an AI-powered meeting memory platform built with React, TypeScript, Vite, Tailwind CSS, Firebase Authentication & Firestore, and server-side Gemini AI (`gemini-helium` and `gemini-3.5-transcribe`).
+SmartRecap is a text-first AI meeting memory platform built with React, TypeScript, Vite, Tailwind CSS, Firebase Authentication & Firestore (plus optional browser-local storage), and server-side Gemini AI (`gemini-helium`).
 
 ## Storing Your Code & Deploying to Vercel
 

@@ -9,17 +9,13 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { ActionItemRecord, MeetingRecord } from '../types';
-import { formatDateTime, formatDuration, generateSafeId } from '../lib/validation';
+import type { ActionItemDraft, ActionItemRecord, MeetingRecord } from '../types';
+import { formatDateTime, generateSafeId } from '../lib/validation';
 import {
   meetingToMarkdown,
   slugifyFilename,
   triggerFileDownload,
 } from '../lib/exportUtils';
-import {
-  deleteMeetingAndItems,
-  saveMeetingWithActionItems,
-} from '../lib/firestoreService';
 import { requestMeetingSummary } from '../lib/aiClient';
 import { AiConsentModal } from '../components/AiConsentModal';
 import {
@@ -28,19 +24,27 @@ import {
 } from '../components/MeetingReviewEditor';
 
 interface MeetingDetailPageProps {
-  uid: string;
+  workspaceMode: 'local' | 'cloud';
   meeting: MeetingRecord;
   actionItems: ActionItemRecord[];
   onBack: () => void;
+  onSaveMeeting: (
+    meeting: MeetingRecord,
+    draftItems: ActionItemDraft[],
+    existingItemIds: string[]
+  ) => Promise<void>;
+  onDeleteMeeting: (meetingId: string, linkedItemIds: string[]) => Promise<void>;
   onUpdated: () => Promise<void>;
   onDeleted: () => Promise<void>;
 }
 
 export function MeetingDetailPage({
-  uid,
+  workspaceMode,
   meeting,
   actionItems,
   onBack,
+  onSaveMeeting,
+  onDeleteMeeting,
   onUpdated,
   onDeleted,
 }: MeetingDetailPageProps) {
@@ -100,8 +104,7 @@ export function MeetingDetailPage({
         approvedAt: approveAsSaved ? new Date().toISOString() : meeting.approvedAt,
       };
       const cleanTasks = notes.actionItems.filter((t) => t.description.trim().length > 0);
-      await saveMeetingWithActionItems(
-        uid,
+      await onSaveMeeting(
         updatedRecord,
         cleanTasks,
         actionItems.map((t) => t.id)
@@ -226,8 +229,7 @@ export function MeetingDetailPage({
     setDeleting(true);
     setError('');
     try {
-      await deleteMeetingAndItems(
-        uid,
+      await onDeleteMeeting(
         meeting.id,
         actionItems.map((t) => t.id)
       );
@@ -347,14 +349,6 @@ export function MeetingDetailPage({
               >
                 {meeting.status}
               </span>
-              {meeting.recordingDurationSec > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">
-                    Audio {formatDuration(meeting.recordingDurationSec)}
-                  </span>
-                </>
-              )}
             </div>
             <p className="text-xs text-slate-600 mt-2">
               Participants:{' '}
@@ -366,15 +360,17 @@ export function MeetingDetailPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={processing}
-              onClick={() => setConsentOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#5B42C6] bg-[#F3F0FC] border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              {processing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              Re-run AI Notes
-            </button>
+            {workspaceMode === 'cloud' && (
+              <button
+                type="button"
+                disabled={processing}
+                onClick={() => setConsentOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#5B42C6] bg-[#F3F0FC] border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+              >
+                {processing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                Re-run AI Notes
+              </button>
+            )}
 
             {editing ? (
               <button
@@ -435,7 +431,7 @@ export function MeetingDetailPage({
               />
             ) : (
               <pre className="text-xs font-mono text-slate-700 whitespace-pre-wrap leading-relaxed max-h-96 overflow-y-auto">
-                {transcript || 'No transcript recorded for this meeting.'}
+                {transcript || 'No meeting notes or transcript saved for this meeting.'}
               </pre>
             )}
           </div>
