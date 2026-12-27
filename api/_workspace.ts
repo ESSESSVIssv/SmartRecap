@@ -321,8 +321,7 @@ export function toPublicProfile(user: SessionUser) {
 export function ensureDbOrRespond(res: NodeApiResponse): boolean {
   if (!isDatabaseConfigured()) {
     res.status(503).json({
-      error:
-        'Cloud database is not configured on this server. Set SQL_HOST, SQL_USER, SQL_PASSWORD, and SQL_DB_NAME (and SQL_SSL=true for external managed Postgres) in your deployment environment variables.',
+      error: 'Cloud workspace storage is currently unavailable. Please refresh to continue in your browser workspace.',
     });
     return false;
   }

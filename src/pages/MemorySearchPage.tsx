@@ -241,8 +241,8 @@ export function MemorySearchPage({
       </div>
 
       {!aiReady && (
-        <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
-          Gemini AI key is not yet configured on the server. Using instant <strong>Local Keyword Search</strong> inside this browser instead.
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700">
+          Using instant <strong>Keyword Search</strong> across your saved meetings right now. AI-generated answers are temporarily unavailable.
         </div>
       )}
 

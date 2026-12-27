@@ -168,7 +168,7 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
     return {
       status: 502,
       message:
-        'Gemini AI rejected the request due to an invalid or unauthorized API key. Please check GEMINI_API_KEY in your environment variables.',
+        'AI analysis is temporarily unavailable due to a service authorization error. Please try again later or enter notes manually.',
     };
   }
   if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
@@ -234,7 +234,7 @@ export async function runSummarize(bodyInput: unknown): Promise<JsonResult> {
       status: 503,
       body: {
         error:
-          'Gemini AI is not configured on this server. Add GEMINI_API_KEY in your environment variables to analyze meeting notes.',
+          'Automated AI analysis is currently unavailable. You can still enter structured notes manually and save your meeting.',
       },
     };
   }
@@ -419,7 +419,7 @@ export async function runMemorySearch(bodyInput: unknown): Promise<JsonResult> {
       status: 503,
       body: {
         error:
-          'Gemini AI is not configured on this server. Add GEMINI_API_KEY in your environment variables to use Ask SmartRecap AI answers.',
+          'Ask SmartRecap AI answers are currently unavailable. You can still use keyword search across your saved meetings.',
       },
     };
   }

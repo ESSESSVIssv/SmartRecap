@@ -195,50 +195,38 @@ export function SettingsPage({
         </button>
       </form>
 
-      {/* AI Configuration Status & Data Storage Explanation */}
+      {/* Storage & Privacy Summary */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-        <h2 className="text-sm font-semibold text-[#0F172A]">AI processing &amp; data storage</h2>
+        <h2 className="text-sm font-semibold text-[#0F172A]">Privacy &amp; data storage</h2>
         <div className="divide-y divide-slate-100 text-xs">
           <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Active storage</span>
+            <span className="text-slate-600">Where your records are stored</span>
             <span className="text-slate-900 font-semibold">
               {storageMode === 'cloud'
-                ? serverHealth?.storage || 'PostgreSQL (Cloud SQL)'
-                : 'Browser Local Storage (no cloud database on this server)'}
+                ? 'Private cloud workspace'
+                : 'This browser (local storage)'}
             </span>
           </div>
           <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Session model</span>
+            <span className="text-slate-600">Workspace access</span>
             <span className="text-slate-900 font-medium">
               {storageMode === 'cloud'
-                ? 'Private anonymous HttpOnly cookie (no login)'
-                : 'Private anonymous browser workspace (no login)'}
+                ? 'Automatic private session (no sign-in required)'
+                : 'Instant browser workspace (no sign-in required)'}
             </span>
           </div>
           <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Server-side Gemini AI status</span>
+            <span className="text-slate-600">AI analysis</span>
             <span
               className={`font-semibold ${
-                serverHealth?.aiConfigured ? 'text-emerald-700' : 'text-amber-700'
+                serverHealth?.aiConfigured ? 'text-emerald-700' : 'text-slate-600'
               }`}
             >
               {serverHealth === null
                 ? 'Checking...'
                 : serverHealth.aiConfigured
-                  ? 'Configured on server'
-                  : 'Needs GEMINI_API_KEY in environment variables'}
-            </span>
-          </div>
-          <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Gemini analysis &amp; search model</span>
-            <span className="font-mono text-slate-800">{serverHealth?.summaryModel || 'gemini-helium'}</span>
-          </div>
-          <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Security controls</span>
-            <span className="text-slate-900 font-medium">
-              {storageMode === 'cloud'
-                ? 'Per-user isolation, same-origin CSRF check & rate limit'
-                : 'Same-origin CSRF check, rate limit & explicit AI consent'}
+                  ? 'Available'
+                  : 'Currently unavailable'}
             </span>
           </div>
         </div>
@@ -247,24 +235,19 @@ export function SettingsPage({
           {storageMode === 'cloud' ? (
             <>
               <p>
-                <strong>Where your data lives:</strong> Your saved meetings, summaries, decisions, action items, deadlines, and workspace profile are stored in a persistent PostgreSQL cloud database scoped strictly to your private anonymous session cookie. Other visitors cannot read or modify your records. Unsaved form drafts in Create Meeting are temporarily cached in your browser&apos;s <span className="font-mono">localStorage</span> for refresh recovery.
+                <strong>Your data stays private:</strong> Saved meetings, summaries, decisions, action items, deadlines, and workspace preferences are stored privately in the cloud for your session only. Other visitors cannot view or edit your records. Unsaved drafts are temporarily held in your browser so refreshing does not lose your work.
               </p>
               <p>
-                <strong>Important session note:</strong> Because there is no email login or password, clearing site cookies will unlink this browser from your previous anonymous workspace. Download a JSON backup periodically under <strong>Reports &amp; Export</strong> so you can always restore or move your records.
+                <strong>Keep a backup:</strong> Because SmartRecap works without passwords or accounts, clearing site cookies will disconnect this browser from your existing workspace. Download a JSON backup periodically under <strong>Reports &amp; Export</strong>.
               </p>
             </>
           ) : (
-            <>
-              <p>
-                <strong>Where your data lives:</strong> This deployment does not have a cloud PostgreSQL database connected, so your meetings, decisions, action items, profile, and drafts are stored privately inside this browser&apos;s <span className="font-mono">localStorage</span>. Nothing leaves your browser except meeting text you explicitly consent to analyze with Gemini AI.
-              </p>
-              <p>
-                <strong>Enable cloud sync (optional):</strong> To switch this server to persistent cloud storage, configure <span className="font-mono">SQL_HOST</span>, <span className="font-mono">SQL_USER</span>, <span className="font-mono">SQL_PASSWORD</span>, <span className="font-mono">SQL_DB_NAME</span>, and <span className="font-mono">SQL_SSL=true</span> in your deployment environment variables. Existing browser meetings can then be imported automatically.
-              </p>
-            </>
+            <p>
+              <strong>Your data stays on this device:</strong> Saved meetings, summaries, decisions, action items, preferences, and drafts are stored privately in this browser. Download a JSON backup periodically under <strong>Reports &amp; Export</strong> to safeguard your archive or move it to another device.
+            </p>
           )}
           <p>
-            <strong>AI processing &amp; safety:</strong> Your Gemini API key and any database credentials stay strictly on the server. Mutating and AI routes enforce same-origin checks, a custom request header, per-IP rate limiting, explicit AI consent, and stateless processing (<span className="font-mono">store: false</span>).
+            <strong>AI consent &amp; review:</strong> Meeting text is only sent for AI analysis after you give explicit consent, and is not retained in SmartRecap&apos;s AI session history. Nothing is added to your meeting archive until you review and approve it.
           </p>
         </div>
       </section>

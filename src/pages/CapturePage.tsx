@@ -390,10 +390,10 @@ export function CapturePage({
       )}
 
       {serverHealth && !serverHealth.aiConfigured && (
-        <div className="flex items-start gap-2.5 p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
-          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2.5 p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700">
+          <AlertCircle className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
           <span>
-            Gemini AI key is not yet configured on the server. You can still paste meeting notes, enter structured notes manually, and save meetings—or configure <span className="font-mono">GEMINI_API_KEY</span> in your server environment variables to enable AI analysis.
+            Automated AI analysis is currently unavailable. You can still paste your notes, enter summaries, decisions, and action items manually, and save your meeting.
           </span>
         </div>
       )}

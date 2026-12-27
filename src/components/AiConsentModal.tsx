@@ -73,7 +73,7 @@ export function AiConsentModal({
           <div>
             <p className="font-medium text-slate-900 mb-1">Retention and privacy</p>
             <p>
-              Requests run through SmartRecap&apos;s server with stateless processing (<span className="font-mono text-xs text-slate-700">store: false</span>), so inputs are not retained by SmartRecap&apos;s AI session layer. Saved meeting records stay privately in your workspace (PostgreSQL cloud database when configured on this server, or browser local storage otherwise). Nothing is saved until you review and approve it.
+              Requests run securely without retaining inputs in SmartRecap&apos;s AI session history. Saved meeting records stay privately in your workspace (cloud storage when connected, or this browser otherwise). Nothing is saved until you review and approve it.
             </p>
           </div>
           {dataPreview && (

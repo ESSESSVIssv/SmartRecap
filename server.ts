@@ -110,8 +110,7 @@ function requireDatabaseConfigured(
 ): void {
   if (!isDatabaseConfigured()) {
     res.status(503).json({
-      error:
-        'Cloud database is not configured on this server. Set SQL_HOST, SQL_USER, SQL_PASSWORD, and SQL_DB_NAME in your environment variables.',
+      error: 'Cloud workspace storage is currently unavailable. Please refresh to continue in your browser workspace.',
     });
     return;
   }
