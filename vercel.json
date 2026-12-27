@@ -6,6 +6,18 @@
   "functions": {
     "api/ai/*.ts": {
       "maxDuration": 60
+    },
+    "api/*.ts": {
+      "maxDuration": 30
+    },
+    "api/meetings/*.ts": {
+      "maxDuration": 30
+    },
+    "api/tasks/*.ts": {
+      "maxDuration": 30
+    },
+    "api/backup/*.ts": {
+      "maxDuration": 30
     }
   },
   "rewrites": [
