@@ -1,43 +1,9 @@
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 
 export interface JsonResult {
   status: number;
   body: Record<string, unknown>;
-}
-
-export interface VerifiedAuthUser {
-  uid: string;
-  email?: string;
-}
-
-export function getFirebaseProjectId(): string {
-  const fromEnv = (
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
-    ''
-  ).trim();
-  if (fromEnv) return fromEnv;
-
-  const candidates = [
-    path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(process.cwd(), '..', 'firebase-applet-config.json'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      try {
-        const raw = JSON.parse(fs.readFileSync(candidate, 'utf8')) as { projectId?: unknown };
-        if (typeof raw.projectId === 'string' && raw.projectId.trim()) {
-          return raw.projectId.trim();
-        }
-      } catch {
-        // Continue checking
-      }
-    }
-  }
-  return '';
+  headers?: Record<string, string>;
 }
 
 export function getApiKey(): string {
@@ -51,99 +17,142 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-// Lightweight Firebase ID token verification using Google's public x509 certificates.
-let cachedCerts: Record<string, string> = {};
-let certsExpireAt = 0;
+// Sliding-window rate limiter per client IP to prevent accidental abuse or quota spikes.
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const rateBuckets = new Map<string, number[]>();
 
-async function getGoogleCerts(): Promise<Record<string, string>> {
+function getHeaderValue(
+  headers: Record<string, string | string[] | undefined>,
+  name: string
+): string {
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) {
+      return Array.isArray(v) ? (v[0] || '') : (v || '');
+    }
+  }
+  return '';
+}
+
+function getClientKey(
+  headers: Record<string, string | string[] | undefined>,
+  fallbackIp?: string
+): string {
+  const fwd = getHeaderValue(headers, 'x-forwarded-for');
+  if (fwd) {
+    return fwd.split(',')[0].trim().slice(0, 80) || 'unknown';
+  }
+  const realIp = getHeaderValue(headers, 'x-real-ip').trim();
+  if (realIp) return realIp.slice(0, 80);
+  return (fallbackIp || 'local').slice(0, 80);
+}
+
+function checkRateLimit(
+  clientKey: string,
+  maxRequests: number
+): { allowed: boolean; retryAfterSec: number } {
   const now = Date.now();
-  if (now < certsExpireAt && Object.keys(cachedCerts).length > 0) {
-    return cachedCerts;
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+
+  // Periodic cleanup to keep memory bounded
+  if (rateBuckets.size > 500) {
+    for (const [k, hits] of rateBuckets.entries()) {
+      const fresh = hits.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) rateBuckets.delete(k);
+      else rateBuckets.set(k, fresh);
+    }
   }
-  const resp = await fetch(
-    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
-  );
-  if (!resp.ok) {
-    throw new Error('Unable to fetch authentication verification keys.');
+
+  const hits = (rateBuckets.get(clientKey) || []).filter((ts) => ts > cutoff);
+  if (hits.length >= maxRequests) {
+    const oldest = hits[0] || now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    rateBuckets.set(clientKey, hits);
+    return { allowed: false, retryAfterSec };
   }
-  const cacheControl = resp.headers.get('cache-control') || '';
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
-  cachedCerts = (await resp.json()) as Record<string, string>;
-  certsExpireAt = now + Math.max(60, maxAgeSec - 60) * 1000;
-  return cachedCerts;
+  hits.push(now);
+  rateBuckets.set(clientKey, hits);
+  return { allowed: true, retryAfterSec: 0 };
 }
 
-function base64UrlDecode(input: string): Buffer {
-  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
-  return Buffer.from(padded, 'base64');
+function parseHostname(rawUrlOrHost: string): string {
+  const trimmed = rawUrlOrHost.trim();
+  if (!trimmed) return '';
+  try {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return new URL(trimmed).hostname.toLowerCase();
+    }
+    return new URL(`https://${trimmed}`).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
 }
 
-export async function verifyAuthHeader(authHeader: string | undefined): Promise<VerifiedAuthUser> {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new Error('Authentication required. Please sign in first.');
-  }
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    throw new Error('Authentication token missing.');
-  }
-
-  const projectId = getFirebaseProjectId();
-  if (!projectId) {
-    throw new Error('Authentication project is not configured.');
-  }
-
-  const parts = token.split('.');
-  if (parts.length !== 3) {
-    throw new Error('Invalid authentication token format.');
-  }
-  const [headerB64, payloadB64, signatureB64] = parts;
-  const header = JSON.parse(base64UrlDecode(headerB64).toString('utf8')) as {
-    alg?: string;
-    kid?: string;
-  };
-  if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Unsupported authentication token algorithm.');
+export function verifySafeRequest(
+  headers: Record<string, string | string[] | undefined>,
+  fallbackIp?: string,
+  options?: { bucket?: string; maxRequests?: number; errorLabel?: string }
+): { ok: true } | JsonResult {
+  // 1. Custom header check blocks simple cross-site POST CSRF requests.
+  const requestedWith = getHeaderValue(headers, 'x-requested-with').trim();
+  if (requestedWith !== 'SmartRecap') {
+    return {
+      status: 403,
+      body: { error: 'Request rejected: missing SmartRecap client header.' },
+    };
   }
 
-  const certs = await getGoogleCerts();
-  const certPem = certs[header.kid];
-  if (!certPem) {
-    throw new Error('Authentication signing key not recognized.');
+  // 2. Strict same-origin verification when Origin header is present.
+  const origin = getHeaderValue(headers, 'origin').trim();
+  if (origin) {
+    const originHost = parseHostname(origin);
+    if (!originHost) {
+      return {
+        status: 403,
+        body: { error: 'Request rejected: invalid Origin header.' },
+      };
+    }
+
+    const allowedHosts = new Set<string>();
+    const forwardedHost = getHeaderValue(headers, 'x-forwarded-host').split(',')[0].trim();
+    const host = getHeaderValue(headers, 'host').trim();
+    if (forwardedHost) allowedHosts.add(parseHostname(forwardedHost));
+    if (host) allowedHosts.add(parseHostname(host));
+    if (process.env.APP_URL) allowedHosts.add(parseHostname(process.env.APP_URL));
+    if (process.env.ALLOWED_ORIGINS) {
+      for (const entry of process.env.ALLOWED_ORIGINS.split(',')) {
+        const parsed = parseHostname(entry);
+        if (parsed) allowedHosts.add(parsed);
+      }
+    }
+    allowedHosts.delete('');
+
+    if (allowedHosts.size > 0 && !allowedHosts.has(originHost)) {
+      return {
+        status: 403,
+        body: { error: 'Request rejected: cross-origin requests are not allowed.' },
+      };
+    }
   }
 
-  const verifier = crypto.createVerify('RSA-SHA256');
-  verifier.update(`${headerB64}.${payloadB64}`);
-  verifier.end();
-  const signature = base64UrlDecode(signatureB64);
-  if (!verifier.verify(certPem, signature)) {
-    throw new Error('Authentication token signature invalid.');
+  // 3. Sliding-window per-IP rate limiting.
+  const bucket = options?.bucket || 'ai';
+  const maxRequests = options?.maxRequests || RATE_LIMIT_MAX_REQUESTS;
+  const label = options?.errorLabel || 'AI';
+  const clientKey = `${bucket}:${getClientKey(headers, fallbackIp)}`;
+  const limit = checkRateLimit(clientKey, maxRequests);
+  if (!limit.allowed) {
+    return {
+      status: 429,
+      headers: { 'Retry-After': String(limit.retryAfterSec) },
+      body: {
+        error: `Too many ${label} requests. Please wait ${limit.retryAfterSec} seconds and try again.`,
+      },
+    };
   }
 
-  const payload = JSON.parse(base64UrlDecode(payloadB64).toString('utf8')) as {
-    iss?: string;
-    aud?: string;
-    sub?: string;
-    exp?: number;
-    iat?: number;
-    email?: string;
-  };
-  const nowSec = Math.floor(Date.now() / 1000);
-  const expectedIssuer = `https://securetoken.google.com/${projectId}`;
-  if (payload.iss !== expectedIssuer || payload.aud !== projectId) {
-    throw new Error('Authentication token issuer or audience mismatch.');
-  }
-  if (!payload.sub || typeof payload.sub !== 'string' || payload.sub.length > 128) {
-    throw new Error('Authentication token subject invalid.');
-  }
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
-    throw new Error('Authentication token expired. Please sign in again.');
-  }
-  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 120) {
-    throw new Error('Authentication token issue time invalid.');
-  }
-  return { uid: payload.sub, email: payload.email };
+  return { ok: true };
 }
 
 function mapGeminiError(err: unknown): { status: number; message: string } {
@@ -201,14 +210,20 @@ function parseJsonResponse<T>(rawText: string | undefined): T {
 }
 
 export function getHealthPayload(): JsonResult {
+  const dbConfigured = Boolean(
+    process.env['SQL_HOST'] &&
+      process.env['SQL_USER'] &&
+      process.env['SQL_PASSWORD'] &&
+      process.env['SQL_DB_NAME']
+  );
   return {
     status: 200,
     body: {
       ok: true,
       aiConfigured: Boolean(getApiKey()),
+      dbConfigured,
       summaryModel: 'gemini-helium',
-      storage: 'Firebase Firestore',
-      authConfigured: Boolean(getFirebaseProjectId()),
+      storage: dbConfigured ? 'PostgreSQL (Cloud SQL)' : 'Database not configured',
     },
   };
 }
@@ -219,7 +234,7 @@ export async function runSummarize(bodyInput: unknown): Promise<JsonResult> {
       status: 503,
       body: {
         error:
-          'Gemini AI is not configured on this server. Add GEMINI_API_KEY in your environment variables to generate meeting notes.',
+          'Gemini AI is not configured on this server. Add GEMINI_API_KEY in your environment variables to analyze meeting notes.',
       },
     };
   }
@@ -238,7 +253,7 @@ export async function runSummarize(bodyInput: unknown): Promise<JsonResult> {
     return {
       status: 400,
       body: {
-        error: 'Explicit user consent is required before sending a transcript to Gemini AI.',
+        error: 'Explicit user consent is required before sending meeting notes to Gemini AI.',
       },
     };
   }
@@ -248,7 +263,7 @@ export async function runSummarize(bodyInput: unknown): Promise<JsonResult> {
     return {
       status: 400,
       body: {
-        error: 'Please provide a transcript with at least 10 characters before generating notes.',
+        error: 'Please provide meeting notes or transcript with at least 10 characters before analyzing.',
       },
     };
   }
@@ -256,7 +271,7 @@ export async function runSummarize(bodyInput: unknown): Promise<JsonResult> {
     return {
       status: 400,
       body: {
-        error: 'Transcript exceeds the 120,000-character limit. Please shorten or split it.',
+        error: 'Meeting text exceeds the 120,000-character limit. Please shorten or split it.',
       },
     };
   }
@@ -272,14 +287,14 @@ export async function runSummarize(bodyInput: unknown): Promise<JsonResult> {
         .map((p) => p.trim().slice(0, 120))
     : [];
 
-  const systemInstruction = `You are SmartRecap, a careful meeting memory analyst. Extract accurate, structured meeting records strictly from the supplied transcript and metadata.
+  const systemInstruction = `You are SmartRecap, a careful meeting memory analyst. Extract accurate, structured meeting records strictly from the supplied meeting notes/transcript and metadata.
 
 STRICT GROUNDING RULES:
-1. Use ONLY information explicitly stated in the provided transcript and meeting context.
+1. Use ONLY information explicitly stated in the provided text and meeting context.
 2. NEVER fabricate decisions, names, deadlines, numbers, risks, or commitments.
-3. If any required piece of information (owner, deadline, summary detail) is absent from the transcript, write "Not specified".
-4. Distinguish clearly between Confirmed decisions and Suggestion / tentative proposals. Mark every decision status as either "Confirmed", "Proposed", or "Needs Confirmation".
-5. Do NOT claim a person accepted an action item unless the transcript explicitly supports it. If acceptance is unclear, state that in evidenceQuote or set assignee to "Not specified".
+3. If any required piece of information (owner, deadline, summary detail) is absent from the source text, write "Not specified".
+4. Distinguish clearly between Confirmed decisions and suggestions / tentative proposals. Mark every decision status as either "Confirmed", "Proposed", or "Needs Confirmation".
+5. Do NOT claim a person accepted an action item unless the source text explicitly supports it. If acceptance is unclear, state that in evidenceQuote or set assignee to "Not specified".
 6. Explicitly note ambiguity or uncertainty in unresolvedQuestions.
 7. Output clean, concise professional prose matching the exact JSON schema.`;
 
@@ -290,7 +305,7 @@ STRICT GROUNDING RULES:
     `Participants Listed: ${participants.length > 0 ? participants.join(', ') : 'Not specified'}`,
     description ? `Optional Context: ${description}` : '',
     '',
-    'TRANSCRIPT:',
+    'MEETING NOTES / TRANSCRIPT:',
     transcript,
   ]
     .filter(Boolean)
@@ -310,16 +325,16 @@ STRICT GROUNDING RULES:
           properties: {
             executiveSummary: {
               type: 'string',
-              description: '2-4 concise sentences summarizing what occurred. Write "Not specified" if transcript lacks substance.',
+              description: '2-4 concise sentences summarizing what occurred. Write "Not specified" if notes lack substance.',
             },
             detailedSummary: {
               type: 'string',
-              description: 'Structured narrative summary grounded strictly in the transcript.',
+              description: 'Structured narrative summary grounded strictly in the source text.',
             },
             keyDiscussionPoints: {
               type: 'array',
               items: { type: 'string' },
-              description: 'Bullet-worthy discussion topics covered in the transcript.',
+              description: 'Main discussion topics covered in the source text.',
             },
             decisions: {
               type: 'array',
@@ -333,7 +348,7 @@ STRICT GROUNDING RULES:
                   },
                   rationale: {
                     type: 'string',
-                    description: 'Evidence or reason from the transcript, or "Not specified".',
+                    description: 'Evidence or reason from the source text, or "Not specified".',
                   },
                 },
                 required: ['text', 'status', 'rationale'],
@@ -347,7 +362,7 @@ STRICT GROUNDING RULES:
                   description: { type: 'string' },
                   assignee: {
                     type: 'string',
-                    description: 'Person responsible if supported by transcript, otherwise "Not specified".',
+                    description: 'Person responsible if supported by the source text, otherwise "Not specified".',
                   },
                   deadline: {
                     type: 'string',
@@ -404,7 +419,7 @@ export async function runMemorySearch(bodyInput: unknown): Promise<JsonResult> {
       status: 503,
       body: {
         error:
-          'Gemini AI is not configured on this server. Add GEMINI_API_KEY in your environment variables to use AI Memory Search.',
+          'Gemini AI is not configured on this server. Add GEMINI_API_KEY in your environment variables to use Ask SmartRecap AI answers.',
       },
     };
   }
@@ -514,14 +529,16 @@ export interface NodeApiRequest {
   method?: string;
   headers: Record<string, string | string[] | undefined>;
   body?: unknown;
+  socket?: { remoteAddress?: string };
 }
 
 export interface NodeApiResponse {
   status: (code: number) => NodeApiResponse;
   json: (payload: unknown) => void;
+  setHeader?: (name: string, value: string) => void;
 }
 
-export async function handleAuthedVercelPost(
+export async function handleProtectedVercelPost(
   req: NodeApiRequest,
   res: NodeApiResponse,
   runner: (body: unknown) => Promise<JsonResult>
@@ -530,14 +547,17 @@ export async function handleAuthedVercelPost(
     res.status(405).json({ error: 'Method not allowed.' });
     return;
   }
-  const rawAuth = req.headers.authorization;
-  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
-  try {
-    await verifyAuthHeader(authHeader);
-  } catch (err) {
-    res.status(401).json({ error: err instanceof Error ? err.message : 'Unauthorized' });
+  const guard = verifySafeRequest(req.headers, req.socket?.remoteAddress);
+  if (!('ok' in guard)) {
+    if (guard.headers && typeof res.setHeader === 'function') {
+      for (const [k, v] of Object.entries(guard.headers)) res.setHeader(k, v);
+    }
+    res.status(guard.status).json(guard.body);
     return;
   }
   const result = await runner(req.body);
+  if (result.headers && typeof res.setHeader === 'function') {
+    for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
+  }
   res.status(result.status).json(result.body);
 }

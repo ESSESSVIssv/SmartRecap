@@ -1,16 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { AlertCircle, ArrowUpRight, Loader2, Search } from 'lucide-react';
-import type { ActionItemRecord, MeetingRecord, MemorySearchResponse } from '../types';
+import type { ActionItemRecord, MeetingRecord, MemorySearchResponse, ServerHealth } from '../types';
 import { requestMemorySearch } from '../lib/aiClient';
 import { formatDateTime } from '../lib/validation';
 import { AiConsentModal } from '../components/AiConsentModal';
 
 interface MemorySearchPageProps {
-  workspaceMode: 'local' | 'cloud';
   meetings: MeetingRecord[];
   actionItems: ActionItemRecord[];
+  serverHealth: ServerHealth | null;
   onOpenMeeting: (meetingId: string) => void;
-  onOpenAuth?: () => void;
 }
 
 const EXAMPLE_QUESTIONS = [
@@ -149,11 +148,10 @@ function runLocalGroundedSearch(
 }
 
 export function MemorySearchPage({
-  workspaceMode,
   meetings,
   actionItems,
+  serverHealth,
   onOpenMeeting,
-  onOpenAuth,
 }: MemorySearchPageProps) {
   const [question, setQuestion] = useState('');
   const [consentOpen, setConsentOpen] = useState(false);
@@ -162,7 +160,29 @@ export function MemorySearchPage({
   const [notice, setNotice] = useState('');
   const [result, setResult] = useState<MemorySearchResponse | null>(null);
   const [lastAsked, setLastAsked] = useState('');
-  const [usedMode, setUsedMode] = useState<'local' | 'ai'>('local');
+  const [usedMode, setUsedMode] = useState<'local' | 'ai'>('ai');
+
+  const aiReady = serverHealth === null ? true : serverHealth.aiConfigured;
+
+  const runInstantLocal = () => {
+    setError('');
+    setNotice('');
+    if (question.trim().length < 2) {
+      setError('Please enter a question or keyword to search your meeting memory.');
+      return;
+    }
+    setUsedMode('local');
+    setLastAsked(question.trim());
+    if (meetings.length === 0) {
+      setResult({
+        answer: 'You do not have any saved meetings yet. Create and save a meeting first so SmartRecap can search your records.',
+        found: false,
+        references: [],
+      });
+      return;
+    }
+    setResult(runLocalGroundedSearch(question.trim(), meetings, actionItems));
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -176,16 +196,14 @@ export function MemorySearchPage({
       setUsedMode('local');
       setLastAsked(question.trim());
       setResult({
-        answer: 'You do not have any saved meetings yet. Capture and save a meeting first so SmartRecap can search your records.',
+        answer: 'You do not have any saved meetings yet. Create and save a meeting first so SmartRecap can search your records.',
         found: false,
         references: [],
       });
       return;
     }
-    if (workspaceMode === 'local') {
-      setUsedMode('local');
-      setLastAsked(question.trim());
-      setResult(runLocalGroundedSearch(question.trim(), meetings, actionItems));
+    if (!aiReady) {
+      runInstantLocal();
       return;
     }
     setConsentOpen(true);
@@ -218,26 +236,13 @@ export function MemorySearchPage({
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">Ask SmartRecap</h1>
         <p className="text-sm text-slate-500 mt-1">
-          {workspaceMode === 'local'
-            ? 'Grounded keyword and decision search across your saved browser meetings with meeting and date citations.'
-            : 'Ask questions about your meeting history. Every answer cites supporting meetings and never invents past facts.'}
+          Ask questions about your saved meetings. Every answer cites supporting meetings and never invents past facts.
         </p>
       </div>
 
-      {workspaceMode === 'local' && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-700">
-          <span>
-            Running <strong>Local Keyword Search</strong> inside this browser (nothing leaves your device). Sign in to unlock Gemini AI natural-language memory answers.
-          </span>
-          {onOpenAuth && (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] rounded-lg hover:bg-[#1E293B] cursor-pointer whitespace-nowrap self-start sm:self-auto"
-            >
-              Sign In for AI Search
-            </button>
-          )}
+      {!aiReady && (
+        <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+          Gemini AI key is not yet configured on the server. Using instant <strong>Local Keyword Search</strong> inside this browser instead.
         </div>
       )}
 
@@ -248,31 +253,33 @@ export function MemorySearchPage({
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder={
-              workspaceMode === 'local'
-                ? 'Search decisions, owners, topics, or keywords...'
-                : 'Ask a question about your past meetings...'
-            }
+            placeholder="Ask a question about your past meetings..."
             className="w-full pl-10 pr-4 py-3 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5B42C6]/25 focus:border-[#5B42C6]"
           />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-slate-500 font-mono tabular-nums">
-            Searching {meetings.length} stored meeting(s) · {actionItems.length} action item(s)
+            Searching {meetings.length} saved meeting(s) · {actionItems.length} action item(s)
           </p>
-          <button
-            type="submit"
-            disabled={loading}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] disabled:opacity-60 cursor-pointer whitespace-nowrap"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-            {loading
-              ? 'Searching...'
-              : workspaceMode === 'local'
-                ? 'Search Saved Meetings'
-                : 'Ask SmartRecap'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={runInstantLocal}
+              disabled={loading}
+              className="px-4 py-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              Local Keyword Search
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+              {loading ? 'Searching...' : aiReady ? 'Ask with Gemini AI' : 'Search Saved Meetings'}
+            </button>
+          </div>
         </div>
 
         <div className="pt-3 border-t border-slate-100">

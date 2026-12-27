@@ -24,7 +24,6 @@ import {
 } from '../components/MeetingReviewEditor';
 
 interface MeetingDetailPageProps {
-  workspaceMode: 'local' | 'cloud';
   meeting: MeetingRecord;
   actionItems: ActionItemRecord[];
   onBack: () => void;
@@ -39,7 +38,6 @@ interface MeetingDetailPageProps {
 }
 
 export function MeetingDetailPage({
-  workspaceMode,
   meeting,
   actionItems,
   onBack,
@@ -360,17 +358,15 @@ export function MeetingDetailPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {workspaceMode === 'cloud' && (
-              <button
-                type="button"
-                disabled={processing}
-                onClick={() => setConsentOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#5B42C6] bg-[#F3F0FC] border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-              >
-                {processing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                Re-run AI Notes
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={processing}
+              onClick={() => setConsentOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#5B42C6] bg-[#F3F0FC] border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              {processing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              Re-run AI Notes
+            </button>
 
             {editing ? (
               <button

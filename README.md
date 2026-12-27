@@ -2,30 +2,32 @@
 
 Your meetings. Your decisions. Your memory.
 
-SmartRecap is a text-first AI meeting memory platform built with React, TypeScript, Vite, Tailwind CSS, Firebase Authentication & Firestore (plus optional browser-local storage), and server-side Gemini AI (`gemini-helium`).
+SmartRecap is a text-first AI meeting memory platform built with React, TypeScript, Vite, Tailwind CSS, Express, Drizzle ORM + PostgreSQL (Cloud SQL), and server-side Gemini AI (`gemini-helium`). There is no login page, no registration flow, and no Google Sign-In.
 
-## Storing Your Code & Deploying to Vercel
+## Architecture: Anonymous Sessions + Private Cloud Storage
 
-1. **Push to GitHub**
-   - In AI Studio, open the **GitHub** panel to sync/push this repository to your GitHub account.
+- **No login screen:** Opens directly into the SmartRecap Dashboard.
+- **Anonymous HttpOnly sessions:** The server issues a cryptographically random 256-bit session cookie (`sr_session`, `HttpOnly`, `SameSite=None; Secure; Partitioned` over HTTPS) and stores only its SHA-256 hash in PostgreSQL (`anonymous_users.token_hash`).
+- **Private per-user isolation:** Every meeting, decision, action item, and profile is linked via foreign key to `anonymous_users.id` and strictly scoped to the requesting session. Cascade deletion permanently erases all owned records.
+- **Temporary draft recovery:** Unsaved editor drafts in **Create Meeting** are briefly cached in `localStorage` so refreshing does not lose work in progress.
+- **Server-side AI safeguards:** `GEMINI_API_KEY` and database credentials stay strictly on the server. All mutating and AI endpoints enforce same-origin checks, `X-Requested-With: SmartRecap`, per-IP rate limiting, explicit AI consent, and stateless Gemini processing (`store: false`).
 
-2. **Import into Vercel**
-   - Go to [vercel.com/new](https://vercel.com/new) and import your GitHub repository.
-   - Vercel automatically detects `vercel.json` (Vite build to `dist/` + serverless functions in `api/`).
+## Environment Variables
 
-3. **Set Environment Variables in Vercel**
-   - Under **Project Settings → Environment Variables**, add:
-     - `GEMINI_API_KEY` — your Gemini API key (server-only, never exposed to browsers).
-   - Firebase config already loads from `firebase-applet-config.json`, or you can override it with `FIREBASE_PROJECT_ID` and the `VITE_FIREBASE_*` keys listed in `.env.example`.
+Configure these server-side environment variables:
 
-4. **Authorize Your Domains in Firebase (Required for Google Sign-In)**
-   - Open [Firebase Console](https://console.firebase.google.com/) → project `cellular-computer-hcf5x` → **Authentication → Settings → Authorized domains**.
-   - Click **Add domain** and add:
-     - Your deployed Vercel domain (e.g. `your-app.vercel.app`)
-     - Any AI Studio preview domains if you see `auth/unauthorized-domain`.
+- `GEMINI_API_KEY` — Gemini API key (server-only).
+- `SQL_HOST` — PostgreSQL host or Cloud SQL Unix socket directory.
+- `SQL_USER` — PostgreSQL application username.
+- `SQL_PASSWORD` — PostgreSQL application password.
+- `SQL_DB_NAME` — PostgreSQL database name.
+- `SQL_SSL` — Optional; set to `"true"` for external managed PostgreSQL over TLS (e.g., Supabase Postgres, Neon).
+- `SQL_ADMIN_USER` / `SQL_ADMIN_PASSWORD` — Required only when pushing schema changes via `drizzle-kit`.
+- `APP_URL` / `ALLOWED_ORIGINS` — Optional allowed origins for mutating API requests.
 
-5. **Optional: Enable Email/Password Sign-In**
-   - In Firebase Console → **Authentication → Sign-in method**, enable **Email/Password** if you want users to register with email + password in addition to Google Sign-In.
+## External Deployment Note (Vercel)
+
+Inside AI Studio, SmartRecap connects to the provisioned Cloud SQL for PostgreSQL instance over a local Unix socket (`/app/cloudsql/...`). External hosts such as Vercel cannot reach that internal Unix socket directly. To deploy the full backend externally with persistent cloud storage, point `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, and `SQL_DB_NAME` (with `SQL_SSL="true"`) to an external PostgreSQL database (such as Supabase Postgres, Neon, or a public Cloud SQL host), push the schema with Drizzle (`src/db/schema.ts`), and deploy the Express server (`npm run build && npm start`).
 
 ## Local Development
 

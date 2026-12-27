@@ -1,4 +1,3 @@
-import { getCurrentIdToken } from './firestoreService';
 import type {
   ActionItemRecord,
   AiSummaryResponse,
@@ -7,8 +6,13 @@ import type {
   ServerHealth,
 } from '../types';
 
+const CLIENT_HEADERS = {
+  'Content-Type': 'application/json',
+  'X-Requested-With': 'SmartRecap',
+};
+
 export async function fetchServerHealth(): Promise<ServerHealth> {
-  const resp = await fetch('/api/health');
+  const resp = await fetch('/api/health', { credentials: 'include' });
   if (!resp.ok) {
     throw new Error('Unable to check server health.');
   }
@@ -24,18 +28,15 @@ export async function requestMeetingSummary(input: {
   transcript: string;
   consentAccepted: boolean;
 }): Promise<AiSummaryResponse> {
-  const token = await getCurrentIdToken();
   const resp = await fetch('/api/ai/summarize', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    credentials: 'include',
+    headers: CLIENT_HEADERS,
     body: JSON.stringify(input),
   });
   const data = (await resp.json().catch(() => ({}))) as AiSummaryResponse & { error?: string };
   if (!resp.ok) {
-    throw new Error(data.error || `AI summary request failed (HTTP ${resp.status}).`);
+    throw new Error(data.error || `AI analysis failed (HTTP ${resp.status}).`);
   }
   return data;
 }
@@ -46,7 +47,6 @@ export async function requestMemorySearch(input: {
   actionItems: ActionItemRecord[];
   consentAccepted: boolean;
 }): Promise<MemorySearchResponse> {
-  const token = await getCurrentIdToken();
   const tasksByMeeting = new Map<string, ActionItemRecord[]>();
   for (const item of input.actionItems) {
     const existing = tasksByMeeting.get(item.meetingId) || [];
@@ -78,10 +78,8 @@ export async function requestMemorySearch(input: {
 
   const resp = await fetch('/api/ai/memory-search', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    credentials: 'include',
+    headers: CLIENT_HEADERS,
     body: JSON.stringify({
       question: input.question,
       meetings: compactMeetings,

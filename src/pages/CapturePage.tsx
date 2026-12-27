@@ -30,12 +30,9 @@ import {
 
 interface CapturePageProps {
   uid: string;
-  workspaceMode: 'local' | 'cloud';
-  emailVerified: boolean;
   serverHealth: ServerHealth | null;
   onSaveMeeting: (meeting: MeetingRecord, draftItems: ActionItemDraft[]) => Promise<void>;
   onSaved: (meetingId: string) => void;
-  onOpenAuth?: () => void;
 }
 
 interface DraftSnapshot {
@@ -67,12 +64,9 @@ const EMPTY_NOTES: EditableMeetingNotes = {
 
 export function CapturePage({
   uid,
-  workspaceMode,
-  emailVerified,
   serverHealth,
   onSaveMeeting,
   onSaved,
-  onOpenAuth,
 }: CapturePageProps) {
   const storageKey = `smartrecap_draft_${uid}`;
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('blank');
@@ -218,12 +212,6 @@ export function CapturePage({
   const openConsent = () => {
     setUiError('');
     setNotice('');
-    if (workspaceMode === 'local') {
-      setUiError(
-        'Gemini AI analysis requires signing in with Cloud Sync. In Local Workspace mode, use a template or click Write Notes Manually to edit and save everything privately in this browser.'
-      );
-      return;
-    }
     if (transcript.trim().length < 10) {
       setUiError(
         'Please paste at least 10 characters of meeting notes or transcript before running Gemini AI analysis.'
@@ -301,12 +289,6 @@ export function CapturePage({
     setNotice('');
     if (!title.trim()) {
       setUiError('Please enter a meeting title before saving.');
-      return;
-    }
-    if (workspaceMode === 'cloud' && !emailVerified) {
-      setUiError(
-        'Your email address must be verified before saving to Firestore. Please sign in with Google or click the verification link sent to your email.'
-      );
       return;
     }
     if (finalStatus === 'Saved' && status === 'Failed' && !hasGeneratedNotes && !notes.executiveSummary.trim()) {
@@ -407,24 +389,7 @@ export function CapturePage({
         </div>
       )}
 
-      {workspaceMode === 'local' && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-700">
-          <span>
-            <strong>Local Workspace mode:</strong> Meetings save privately in this browser&apos;s <span className="font-mono">localStorage</span> with no sign-in needed. Sign in when you want cloud sync and server-side Gemini AI analysis.
-          </span>
-          {onOpenAuth && (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] rounded-lg hover:bg-[#1E293B] cursor-pointer whitespace-nowrap self-start sm:self-auto"
-            >
-              Sign In for AI &amp; Sync
-            </button>
-          )}
-        </div>
-      )}
-
-      {workspaceMode === 'cloud' && serverHealth && !serverHealth.aiConfigured && (
+      {serverHealth && !serverHealth.aiConfigured && (
         <div className="flex items-start gap-2.5 p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
           <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <span>

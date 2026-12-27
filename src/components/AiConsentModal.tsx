@@ -73,7 +73,7 @@ export function AiConsentModal({
           <div>
             <p className="font-medium text-slate-900 mb-1">Retention and privacy</p>
             <p>
-              Requests run through SmartRecap&apos;s server with stateless processing (<span className="font-mono text-xs text-slate-700">store: false</span>), so inputs are not retained by SmartRecap&apos;s AI session layer. Your saved meeting records stay in your private Firebase Firestore account. Nothing is saved until you review and approve it.
+              Requests run through SmartRecap&apos;s server with stateless processing (<span className="font-mono text-xs text-slate-700">store: false</span>), so inputs are not retained by SmartRecap&apos;s AI session layer. Saved meeting records are stored privately in your anonymous cloud workspace database. Nothing is saved until you review and approve it.
             </p>
           </div>
           {dataPreview && (

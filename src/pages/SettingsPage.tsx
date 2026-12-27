@@ -10,7 +10,6 @@ import { buildBackupPayload, triggerFileDownload } from '../lib/exportUtils';
 import { formatShortDate } from '../lib/validation';
 
 interface SettingsPageProps {
-  workspaceMode: 'local' | 'cloud';
   profile: UserProfile;
   meetings: MeetingRecord[];
   actionItems: ActionItemRecord[];
@@ -21,11 +20,9 @@ interface SettingsPageProps {
   onDeleteMeeting: (meetingId: string, linkedItemIds: string[]) => Promise<void>;
   onDeleteAllData: () => Promise<void>;
   onRefresh: () => Promise<void>;
-  onOpenAuth?: () => void;
 }
 
 export function SettingsPage({
-  workspaceMode,
   profile,
   meetings,
   actionItems,
@@ -34,7 +31,6 @@ export function SettingsPage({
   onDeleteMeeting,
   onDeleteAllData,
   onRefresh,
-  onOpenAuth,
 }: SettingsPageProps) {
   const [displayName, setDisplayName] = useState(profile.displayName || '');
   const [roleTitle, setRoleTitle] = useState(profile.roleTitle || '');
@@ -158,12 +154,12 @@ export function SettingsPage({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">Account / Storage</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Anonymous Workspace ID</label>
             <input
               type="text"
-              value={profile.email}
+              value={profile.uid}
               disabled
-              className="w-full px-3 py-2 text-sm bg-slate-50 text-slate-500 border border-slate-200 rounded-lg"
+              className="w-full px-3 py-2 text-xs font-mono bg-slate-50 text-slate-500 border border-slate-200 rounded-lg"
             />
           </div>
           <div>
@@ -199,23 +195,18 @@ export function SettingsPage({
 
       {/* AI Configuration Status & Data Storage Explanation */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-[#0F172A]">AI processing &amp; data storage</h2>
-          {workspaceMode === 'local' && onOpenAuth && (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-[#5B42C6] rounded-lg hover:bg-[#4A33AC] cursor-pointer whitespace-nowrap self-start sm:self-auto"
-            >
-              Sign In for Cloud Sync &amp; AI
-            </button>
-          )}
-        </div>
+        <h2 className="text-sm font-semibold text-[#0F172A]">AI processing &amp; data storage</h2>
         <div className="divide-y divide-slate-100 text-xs">
           <div className="py-2.5 flex items-center justify-between gap-4">
-            <span className="text-slate-600">Active storage mode</span>
+            <span className="text-slate-600">Active storage</span>
             <span className="text-slate-900 font-semibold">
-              {workspaceMode === 'local' ? 'Local Browser Storage (no cloud sync)' : 'Firebase Firestore (per-user cloud sync)'}
+              {serverHealth?.storage || 'PostgreSQL (Cloud SQL)'}
+            </span>
+          </div>
+          <div className="py-2.5 flex items-center justify-between gap-4">
+            <span className="text-slate-600">Session model</span>
+            <span className="text-slate-900 font-medium">
+              Private anonymous HttpOnly cookie (no login)
             </span>
           </div>
           <div className="py-2.5 flex items-center justify-between gap-4">
@@ -236,20 +227,21 @@ export function SettingsPage({
             <span className="text-slate-600">Gemini analysis &amp; search model</span>
             <span className="font-mono text-slate-800">{serverHealth?.summaryModel || 'gemini-helium'}</span>
           </div>
+          <div className="py-2.5 flex items-center justify-between gap-4">
+            <span className="text-slate-600">Security controls</span>
+            <span className="text-slate-900 font-medium">Per-user isolation, same-origin CSRF check &amp; rate limit</span>
+          </div>
         </div>
 
         <div className="pt-2 space-y-2 text-xs text-slate-600 leading-relaxed">
-          {workspaceMode === 'local' ? (
-            <p>
-              <strong>Local mode disclosure:</strong> Your meetings, action items, and drafts are stored strictly in this browser&apos;s <span className="font-mono">localStorage</span>. Nothing is uploaded to any server. Remember to download a JSON backup from Reports &amp; Export before clearing browser data or switching devices.
-            </p>
-          ) : (
-            <p>
-              <strong>Cloud mode disclosure:</strong> Approved meetings, action items, and profile data are stored in Google Firebase Firestore under your private user ID, protected by security rules. Unsaved drafts stay temporarily in your browser for refresh recovery.
-            </p>
-          )}
           <p>
-            <strong>AI processing &amp; retention:</strong> Server-side Gemini AI calls require sign-in and explicit consent before sending any meeting text, with stateless processing (<span className="font-mono">store: false</span>) so inputs are not retained in AI session history.
+            <strong>Where your data lives:</strong> Your saved meetings, summaries, decisions, action items, deadlines, and workspace profile are stored in a persistent PostgreSQL cloud database scoped strictly to your private anonymous session cookie. Other visitors cannot read or modify your records. Unsaved form drafts in Create Meeting are temporarily cached in your browser&apos;s <span className="font-mono">localStorage</span> for refresh recovery.
+          </p>
+          <p>
+            <strong>Important session note:</strong> Because there is no email login or password, clearing site cookies will unlink this browser from your previous anonymous workspace. Download a JSON backup periodically under <strong>Reports &amp; Export</strong> so you can always restore or move your records.
+          </p>
+          <p>
+            <strong>AI processing &amp; safety:</strong> Your Gemini API key and database credentials stay strictly on the server. Mutating and AI routes enforce same-origin checks, a custom request header, per-IP rate limiting, explicit AI consent, and stateless processing (<span className="font-mono">store: false</span>).
           </p>
         </div>
       </section>
@@ -319,13 +311,10 @@ export function SettingsPage({
       <section className="bg-white border border-red-200 rounded-xl p-6 space-y-4">
         <div>
           <h2 className="text-sm font-semibold text-red-900">
-            {workspaceMode === 'local' ? 'Clear all local workspace data' : 'Permanently delete account data'}
+            Clear all workspace data
           </h2>
           <p className="text-xs text-slate-600 mt-1">
-            {workspaceMode === 'local'
-              ? 'Erases all meetings, action items, profile info, and drafts stored in this browser.'
-              : 'Erases your profile document, all meetings, all action items, and local browser drafts, then signs you out.'}{' '}
-            This action cannot be reversed.
+            Permanently deletes your anonymous cloud session, all saved meetings, decisions, action items, and browser drafts. A brand-new empty workspace will be created afterwards. This action cannot be reversed.
           </p>
         </div>
 

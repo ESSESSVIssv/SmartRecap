@@ -132,9 +132,9 @@ export interface MemorySearchResponse {
 export interface ServerHealth {
   ok: boolean;
   aiConfigured: boolean;
+  dbConfigured?: boolean;
   summaryModel: string;
   storage: string;
-  authConfigured: boolean;
 }
 
 export type AppPage =
