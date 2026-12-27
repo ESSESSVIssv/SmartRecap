@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   updateProfile,
@@ -17,31 +18,55 @@ interface AuthModalProps {
   onSuccess: () => void;
 }
 
-function mapFirebaseAuthError(err: unknown): string {
+function mapFirebaseAuthError(err: unknown): { code: string; message: string } {
   const code = (err as { code?: string })?.code || '';
   switch (code) {
     case 'auth/popup-closed-by-user':
-      return 'Sign-in popup was closed before completing. Please try again.';
+      return { code, message: 'Sign-in popup was closed before completing. Please try again.' };
     case 'auth/popup-blocked':
-      return 'Your browser blocked the sign-in popup. Please allow popups for this site and try again.';
+      return { code, message: 'Your browser blocked the sign-in popup. Please allow popups for this site and try again.' };
     case 'auth/invalid-email':
-      return 'Please enter a valid email address.';
+      return { code, message: 'Please enter a valid email address.' };
     case 'auth/missing-password':
-      return 'Please enter your password.';
+      return { code, message: 'Please enter your password.' };
     case 'auth/weak-password':
-      return 'Password must be at least 6 characters long.';
+      return { code, message: 'Password must be at least 6 characters long.' };
     case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Try signing in instead.';
+      return {
+        code,
+        message:
+          'An account with this email already exists. Switch to Sign In below—or click Continue with Google if you originally used Google.',
+      };
+    case 'auth/account-exists-with-different-credential':
+      return {
+        code,
+        message:
+          'This email is already linked to a different sign-in method. Please use Continue with Google or reset your password.',
+      };
     case 'auth/invalid-credential':
     case 'auth/user-not-found':
     case 'auth/wrong-password':
-      return 'Incorrect email or password. Please check your credentials and try again.';
+      return {
+        code,
+        message: 'Incorrect email or password. If you created your account with Google, click Continue with Google above.',
+      };
     case 'auth/operation-not-allowed':
-      return 'Email/password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method). Please use Continue with Google for instant access.';
+      return {
+        code,
+        message:
+          'Email/password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method). Please use Continue with Google for instant access.',
+      };
     case 'auth/too-many-requests':
-      return 'Too many attempts. Please wait a moment before trying again.';
+      return { code, message: 'Too many attempts. Please wait a moment before trying again.' };
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return {
+        code,
+        message: `This domain (${host}) is not authorized for sign-in yet. Open Firebase Console → Authentication → Settings → Authorized domains and add "${host}".`,
+      };
+    }
     default:
-      return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+      return { code, message: err instanceof Error ? err.message : 'Authentication failed. Please try again.' };
   }
 }
 
@@ -52,12 +77,31 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const [notice, setNotice] = useState('');
+
+  // Keep modal mode synced with the button clicked (Sign In vs Get Started)
+  useEffect(() => {
+    if (open) {
+      setMode(initialMode);
+      setError('');
+      setErrorCode('');
+      setNotice('');
+    }
+  }, [open, initialMode]);
 
   if (!open) return null;
 
+  const switchMode = (nextMode: 'signin' | 'signup') => {
+    setMode(nextMode);
+    setError('');
+    setErrorCode('');
+    setNotice('');
+  };
+
   const handleGoogleSignIn = async () => {
     setError('');
+    setErrorCode('');
     setNotice('');
     setLoading(true);
     try {
@@ -66,7 +110,33 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
       await signInWithPopup(auth, provider);
       onSuccess();
     } catch (err) {
-      setError(mapFirebaseAuthError(err));
+      const mapped = mapFirebaseAuthError(err);
+      setErrorCode(mapped.code);
+      setError(mapped.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setError('');
+    setErrorCode('');
+    setNotice('');
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('Enter your email address above first, then click Forgot password.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setNotice(
+        `Password reset link sent to ${cleanEmail}. Check your inbox (or spam folder). If you signed up with Google, use Continue with Google instead.`
+      );
+    } catch (err) {
+      const mapped = mapFirebaseAuthError(err);
+      setErrorCode(mapped.code);
+      setError(mapped.message);
     } finally {
       setLoading(false);
     }
@@ -75,6 +145,7 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
   const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    setErrorCode('');
     setNotice('');
 
     const cleanEmail = email.trim();
@@ -105,7 +176,9 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
         onSuccess();
       }
     } catch (err) {
-      setError(mapFirebaseAuthError(err));
+      const mapped = mapFirebaseAuthError(err);
+      setErrorCode(mapped.code);
+      setError(mapped.message);
     } finally {
       setLoading(false);
     }
@@ -140,9 +213,29 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
 
         <div className="p-6 space-y-5">
           {error && (
-            <div className="flex items-start gap-2.5 p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
-              <span>{error}</span>
+            <div className="p-3 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <span>{error}</span>
+              </div>
+              {errorCode === 'auth/email-already-in-use' && (
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signin')}
+                    className="px-2.5 py-1 text-xs font-medium text-white bg-[#0F172A] rounded-md hover:bg-[#1E293B] cursor-pointer"
+                  >
+                    Switch to Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePasswordReset}
+                    className="px-2.5 py-1 text-xs font-medium text-red-800 bg-white border border-red-200 rounded-md hover:bg-red-100 cursor-pointer"
+                  >
+                    Reset Password
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -222,9 +315,21 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
               />
             </div>
             <div>
-              <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700 mb-1">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700">
+                  Password
+                </label>
+                {mode === 'signin' && (
+                  <button
+                    type="button"
+                    onClick={handlePasswordReset}
+                    disabled={loading}
+                    className="text-xs font-medium text-[#5B42C6] hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
               <input
                 id="auth-password"
                 type="password"
@@ -252,11 +357,7 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
                 Already have an account?{' '}
                 <button
                   type="button"
-                  onClick={() => {
-                    setMode('signin');
-                    setError('');
-                    setNotice('');
-                  }}
+                  onClick={() => switchMode('signin')}
                   className="font-medium text-[#5B42C6] hover:underline cursor-pointer"
                 >
                   Sign In
@@ -267,11 +368,7 @@ export function AuthModal({ open, initialMode, onClose, onSuccess }: AuthModalPr
                 New to SmartRecap?{' '}
                 <button
                   type="button"
-                  onClick={() => {
-                    setMode('signup');
-                    setError('');
-                    setNotice('');
-                  }}
+                  onClick={() => switchMode('signup')}
                   className="font-medium text-[#5B42C6] hover:underline cursor-pointer"
                 >
                   Create Account
