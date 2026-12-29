@@ -376,7 +376,7 @@ export async function upsertMeetingWithActionItems(
       const draftItems = Array.isArray(draftItemsInput) ? draftItemsInput.slice(0, 200) : [];
       const keptIds = new Set<string>();
 
-      const validPriorities = new Set(['Low', 'Medium', 'High']);
+      const validPriorities = new Set(['Not specified', 'Low', 'Medium', 'High']);
       const validTaskStatuses = new Set(['Pending', 'In Progress', 'Completed']);
 
       for (const rawItem of draftItems) {
@@ -386,7 +386,7 @@ export async function upsertMeetingWithActionItems(
 
         const rawTaskId = clamp(t.id, MAX_STR.id);
         const taskId = rawTaskId && ID_PATTERN.test(rawTaskId) ? rawTaskId : generateSafeRecordId('tsk');
-        const priority = validPriorities.has(String(t.priority)) ? String(t.priority) : 'Medium';
+        const priority = validPriorities.has(String(t.priority)) ? String(t.priority) : 'Not specified';
         const taskStatus = validTaskStatuses.has(String(t.status)) ? String(t.status) : 'Pending';
 
         const taskExisting = await tx
@@ -485,9 +485,9 @@ export async function createWorkspaceActionItem(
     throw new Error('Task description is required.');
   }
 
-  const validPriorities = new Set(['Low', 'Medium', 'High']);
+  const validPriorities = new Set(['Not specified', 'Low', 'Medium', 'High']);
   const validStatuses = new Set(['Pending', 'In Progress', 'Completed']);
-  const priority = validPriorities.has(String(input.priority)) ? String(input.priority) : 'Medium';
+  const priority = validPriorities.has(String(input.priority)) ? String(input.priority) : 'Not specified';
   const status = validStatuses.has(String(input.status)) ? String(input.status) : 'Pending';
 
   try {
@@ -552,7 +552,7 @@ export async function updateWorkspaceActionItem(
   }
   if (updates.priority !== undefined) {
     const p = String(updates.priority);
-    if (['Low', 'Medium', 'High'].includes(p)) patch.priority = p;
+    if (['Not specified', 'Low', 'Medium', 'High'].includes(p)) patch.priority = p;
   }
   if (updates.status !== undefined) {
     const s = String(updates.status);

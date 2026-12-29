@@ -228,6 +228,240 @@ export function getHealthPayload(): JsonResult {
   };
 }
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+const WEEKDAY_LOOKUP: Record<string, number> = {
+  sun: 0,
+  sunday: 0,
+  mon: 1,
+  monday: 1,
+  tue: 2,
+  tues: 2,
+  tuesday: 2,
+  wed: 3,
+  wednesday: 3,
+  thu: 4,
+  thur: 4,
+  thurs: 4,
+  thursday: 4,
+  fri: 5,
+  friday: 5,
+  sat: 6,
+  saturday: 6,
+};
+const MONTH_LOOKUP: Record<string, { index: number; name: string }> = {
+  jan: { index: 0, name: 'January' },
+  january: { index: 0, name: 'January' },
+  feb: { index: 1, name: 'February' },
+  february: { index: 1, name: 'February' },
+  mar: { index: 2, name: 'March' },
+  march: { index: 2, name: 'March' },
+  apr: { index: 3, name: 'April' },
+  april: { index: 3, name: 'April' },
+  may: { index: 4, name: 'May' },
+  jun: { index: 5, name: 'June' },
+  june: { index: 5, name: 'June' },
+  jul: { index: 6, name: 'July' },
+  july: { index: 6, name: 'July' },
+  aug: { index: 7, name: 'August' },
+  august: { index: 7, name: 'August' },
+  sep: { index: 8, name: 'September' },
+  sept: { index: 8, name: 'September' },
+  september: { index: 8, name: 'September' },
+  oct: { index: 9, name: 'October' },
+  october: { index: 9, name: 'October' },
+  nov: { index: 10, name: 'November' },
+  november: { index: 10, name: 'November' },
+  dec: { index: 11, name: 'December' },
+  december: { index: 11, name: 'December' },
+};
+
+const VALID_DECISION_STATUSES = new Set(['Confirmed', 'Proposed', 'Needs Confirmation']);
+const VALID_ACTION_PRIORITIES = new Set(['Not specified', 'Low', 'Medium', 'High']);
+
+function detectWeekdayDateMismatches(text: string): Array<{
+  stated: string;
+  dateLabel: string;
+  actualWeekday: string;
+  flag: string;
+}> {
+  const results: Array<{ stated: string; dateLabel: string; actualWeekday: string; flag: string }> = [];
+  const seen = new Set<string>();
+
+  const checkMatch = (
+    statedRaw: string,
+    weekdayRaw: string,
+    dayRaw: string,
+    monthRaw: string,
+    yearRaw: string,
+    monthFirst: boolean
+  ) => {
+    const weekdayIdx = WEEKDAY_LOOKUP[weekdayRaw.toLowerCase()];
+    const monthInfo = MONTH_LOOKUP[monthRaw.toLowerCase()];
+    const day = Number(dayRaw);
+    const year = Number(yearRaw);
+    if (weekdayIdx === undefined || !monthInfo || !Number.isInteger(day) || !Number.isInteger(year)) {
+      return;
+    }
+    const utcDate = new Date(Date.UTC(year, monthInfo.index, day));
+    if (
+      utcDate.getUTCFullYear() !== year ||
+      utcDate.getUTCMonth() !== monthInfo.index ||
+      utcDate.getUTCDate() !== day
+    ) {
+      return;
+    }
+    const actualIdx = utcDate.getUTCDay();
+    if (actualIdx === weekdayIdx) return;
+
+    const stated = statedRaw.replace(/\s+/g, ' ').trim();
+    const actualWeekday = WEEKDAYS[actualIdx];
+    const dateLabel = monthFirst
+      ? `${monthInfo.name} ${day}, ${year}`
+      : `${day} ${monthInfo.name} ${year}`;
+    const key = `${dateLabel}|${actualWeekday}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    results.push({
+      stated,
+      dateLabel,
+      actualWeekday,
+      flag: `Date/weekday mismatch: transcript states "${stated}", but ${dateLabel} is actually a ${actualWeekday}. Confirm whether the intended date or weekday applies.`,
+    });
+  };
+
+  // Match "Friday, 2 January 2027" or "Monday 5th Jan 2027"
+  const dmyPattern =
+    /\b(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sun|Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat),?\s+(\d{1,2})(?:st|nd|rd|th)?\s+(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec),?\s+(\d{4})\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = dmyPattern.exec(text)) !== null) {
+    checkMatch(m[0], m[1], m[2], m[3], m[4], false);
+  }
+
+  // Match "Friday, January 2, 2027" or "Monday Jan 5th 2027"
+  const mdyPattern =
+    /\b(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sun|Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat),?\s+(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/gi;
+  while ((m = mdyPattern.exec(text)) !== null) {
+    checkMatch(m[0], m[1], m[3], m[2], m[4], true);
+  }
+
+  return results;
+}
+
+function normalizeStringArray(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of val) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function normalizeSummaryResponse(
+  raw: Record<string, unknown>,
+  transcript: string
+): Record<string, unknown> {
+  const executiveSummary =
+    typeof raw.executiveSummary === 'string' && raw.executiveSummary.trim()
+      ? raw.executiveSummary.trim()
+      : 'Not specified';
+  const detailedSummary =
+    typeof raw.detailedSummary === 'string' && raw.detailedSummary.trim()
+      ? raw.detailedSummary.trim()
+      : 'Not specified';
+  const keyDiscussionPoints = normalizeStringArray(raw.keyDiscussionPoints);
+
+  const decisions = Array.isArray(raw.decisions)
+    ? raw.decisions
+        .map((d) => {
+          const rec = (d || {}) as Record<string, unknown>;
+          const text = typeof rec.text === 'string' ? rec.text.trim() : '';
+          if (!text) return null;
+          const rawStatus = typeof rec.status === 'string' ? rec.status.trim() : 'Needs Confirmation';
+          const status = VALID_DECISION_STATUSES.has(rawStatus) ? rawStatus : 'Needs Confirmation';
+          const rationale =
+            typeof rec.rationale === 'string' && rec.rationale.trim()
+              ? rec.rationale.trim()
+              : 'Not specified';
+          return { text, status, rationale };
+        })
+        .filter((d): d is { text: string; status: string; rationale: string } => d !== null)
+    : [];
+
+  const actionItems = Array.isArray(raw.actionItems)
+    ? raw.actionItems
+        .map((t) => {
+          const rec = (t || {}) as Record<string, unknown>;
+          const description = typeof rec.description === 'string' ? rec.description.trim() : '';
+          if (!description) return null;
+          const assignee =
+            typeof rec.assignee === 'string' && rec.assignee.trim()
+              ? rec.assignee.trim()
+              : 'Not specified';
+          const deadline =
+            typeof rec.deadline === 'string' && rec.deadline.trim()
+              ? rec.deadline.trim()
+              : 'Not specified';
+          const rawPriority = typeof rec.priority === 'string' ? rec.priority.trim() : 'Not specified';
+          const priority = VALID_ACTION_PRIORITIES.has(rawPriority)
+            ? rawPriority
+            : 'Not specified';
+          const evidenceQuote =
+            typeof rec.evidenceQuote === 'string' ? rec.evidenceQuote.trim() : '';
+          return { description, assignee, deadline, priority, evidenceQuote };
+        })
+        .filter(
+          (
+            t
+          ): t is {
+            description: string;
+            assignee: string;
+            deadline: string;
+            priority: string;
+            evidenceQuote: string;
+          } => t !== null
+        )
+    : [];
+
+  const unresolvedQuestions = normalizeStringArray(raw.unresolvedQuestions);
+  const risksAndBlockers = normalizeStringArray(raw.risksAndBlockers);
+  const importantFollowUps = normalizeStringArray(raw.importantFollowUps);
+
+  // Deterministically flag any calendar weekday/date mismatches present in the source transcript
+  // without silently altering the stated date.
+  const mismatches = detectWeekdayDateMismatches(transcript);
+  for (const mm of mismatches) {
+    const lowerDate = mm.dateLabel.toLowerCase();
+    const lowerActual = mm.actualWeekday.toLowerCase();
+    const alreadyFlagged = unresolvedQuestions.some((q) => {
+      const lq = q.toLowerCase();
+      return (lq.includes(lowerDate) || lq.includes(mm.stated.toLowerCase())) &&
+        (lq.includes('mismatch') || lq.includes('inconsistent') || lq.includes(lowerActual));
+    });
+    if (!alreadyFlagged) {
+      unresolvedQuestions.push(mm.flag);
+    }
+  }
+
+  return {
+    executiveSummary,
+    detailedSummary,
+    keyDiscussionPoints,
+    decisions,
+    actionItems,
+    unresolvedQuestions,
+    risksAndBlockers,
+    importantFollowUps,
+  };
+}
+
 export async function runSummarize(bodyInput: unknown): Promise<JsonResult> {
   if (!getApiKey()) {
     return {
@@ -287,16 +521,19 @@ export async function runSummarize(bodyInput: unknown): Promise<JsonResult> {
         .map((p) => p.trim().slice(0, 120))
     : [];
 
-  const systemInstruction = `You are SmartRecap, a careful meeting memory analyst. Extract accurate, structured meeting records strictly from the supplied meeting notes/transcript and metadata.
+  const systemInstruction = `You are SmartRecap, a careful meeting memory analyst. Extract accurate, complete, structured meeting records strictly from the supplied meeting notes/transcript and metadata.
 
-STRICT GROUNDING RULES:
-1. Use ONLY information explicitly stated in the provided text and meeting context.
-2. NEVER fabricate decisions, names, deadlines, numbers, risks, or commitments.
-3. If any required piece of information (owner, deadline, summary detail) is absent from the source text, write "Not specified".
-4. Distinguish clearly between Confirmed decisions and suggestions / tentative proposals. Mark every decision status as either "Confirmed", "Proposed", or "Needs Confirmation".
-5. Do NOT claim a person accepted an action item unless the source text explicitly supports it. If acceptance is unclear, state that in evidenceQuote or set assignee to "Not specified".
-6. Explicitly note ambiguity or uncertainty in unresolvedQuestions.
-7. Output clean, concise professional prose matching the exact JSON schema.`;
+STRICT GROUNDING & CLASSIFICATION RULES:
+1. Use ONLY information explicitly stated in the provided text and meeting context. Capture all distinct topics, commitments, questions, risks, and dates—do not omit substantive details.
+2. NEVER fabricate decisions, names, deadlines, priorities, numbers, risks, or commitments.
+3. If any required piece of information (owner, deadline, priority, summary detail) is absent from the source text, write "Not specified".
+4. DECISION CLASSIFICATION: Reserve "decisions" strictly for substantive product, policy, scope, architecture, budget, approval/rejection, or direction choices. Do NOT classify agreed testing activities, operational steps, or execution plans (such as testing a batch of transcripts) as product decisions—record those in actionItems or keyDiscussionPoints instead. Mark every real decision status as "Confirmed", "Proposed", or "Needs Confirmation".
+5. EXPLICIT TASK ASSIGNMENT: If someone explicitly assigns a task to a named person in the transcript, record that person directly as the assignee. Do NOT invent an unresolved question asking whether the assignee formally or verbally accepted the task. Only set assignee to "Not specified" when no owner is named or ownership is genuinely ambiguous.
+6. PRIORITY — NEVER INVENT: Set actionItems[].priority to "Not specified" unless the source text explicitly states a priority or urgency level (Low, Medium, or High). NEVER infer, estimate, or default to "Medium" or "High".
+7. NO FOLLOW-UP DUPLICATION: Do NOT repeat an action item as a second standalone task inside importantFollowUps. importantFollowUps is only for distinct next meetings, check-ins, or items to revisit. If an unowned or open action item warrants checking in later, mention it strictly as a review checkpoint—never as a duplicate task.
+8. DATE & WEEKDAY ACCURACY: Preserve stated dates and weekdays verbatim from the transcript. Never silently rewrite either the date or weekday. Whenever a weekday/date pair contradicts the real calendar (for example, "Friday, 2 January 2027" when 2 January 2027 is actually a Saturday), keep the stated date and explicitly flag the weekday mismatch in unresolvedQuestions instead of treating both as verified.
+9. Explicitly list genuine open questions or unresolved ambiguities in unresolvedQuestions. Do NOT include invented procedural doubts about explicitly assigned tasks.
+10. Output clean, accurate professional prose matching the exact JSON schema.`;
 
   const prompt = [
     `Meeting Title: ${title}`,
@@ -329,15 +566,16 @@ STRICT GROUNDING RULES:
             },
             detailedSummary: {
               type: 'string',
-              description: 'Structured narrative summary grounded strictly in the source text.',
+              description: 'Complete structured narrative summary grounded strictly in the source text, covering every topic, agreed plan, and outcome.',
             },
             keyDiscussionPoints: {
               type: 'array',
               items: { type: 'string' },
-              description: 'Main discussion topics covered in the source text.',
+              description: 'Main discussion topics and agreed execution/testing activities covered in the source text.',
             },
             decisions: {
               type: 'array',
+              description: 'Substantive choices only (product, scope, policy, architecture, budget, direction). Exclude routine testing plans or operational tasks.',
               items: {
                 type: 'object',
                 properties: {
@@ -356,33 +594,47 @@ STRICT GROUNDING RULES:
             },
             actionItems: {
               type: 'array',
+              description: 'Concrete assigned or unowned tasks and agreed execution/testing activities from the source text.',
               items: {
                 type: 'object',
                 properties: {
                   description: { type: 'string' },
                   assignee: {
                     type: 'string',
-                    description: 'Person responsible if supported by the source text, otherwise "Not specified".',
+                    description: 'Named person explicitly assigned or volunteered in the source text (no verbal re-acceptance required), otherwise "Not specified".',
                   },
                   deadline: {
                     type: 'string',
-                    description: 'ISO date YYYY-MM-DD if exact date is stated, exact phrase if stated, or "Not specified".',
+                    description: 'Exact stated date/weekday phrase verbatim (if weekday contradicts the calendar, keep it and flag the mismatch in unresolvedQuestions), ISO YYYY-MM-DD only when unambiguously stated without mismatch, or "Not specified".',
                   },
                   priority: {
                     type: 'string',
-                    enum: ['Low', 'Medium', 'High'],
+                    enum: ['Not specified', 'Low', 'Medium', 'High'],
+                    description: 'Use "Not specified" unless the source text explicitly states a priority/urgency level.',
                   },
                   evidenceQuote: {
                     type: 'string',
-                    description: 'Short verbatim quote or note proving commitment/uncertainty.',
+                    description: 'Short verbatim quote supporting the task, owner, or deadline.',
                   },
                 },
                 required: ['description', 'assignee', 'deadline', 'priority', 'evidenceQuote'],
               },
             },
-            unresolvedQuestions: { type: 'array', items: { type: 'string' } },
-            risksAndBlockers: { type: 'array', items: { type: 'string' } },
-            importantFollowUps: { type: 'array', items: { type: 'string' } },
+            unresolvedQuestions: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Genuine open questions, unowned ambiguities, and any weekday/date calendar mismatches. Do NOT ask whether an explicitly assigned task was verbally accepted.',
+            },
+            risksAndBlockers: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Explicitly mentioned risks, constraints, dependencies, or delays.',
+            },
+            importantFollowUps: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Distinct future meetings, check-ins, or items to revisit. Do NOT duplicate an existing actionItem as a second standalone task.',
+            },
           },
           required: [
             'executiveSummary',
@@ -399,10 +651,11 @@ STRICT GROUNDING RULES:
     });
 
     const parsed = parseJsonResponse<Record<string, unknown>>(interaction.output_text);
+    const normalized = normalizeSummaryResponse(parsed, transcript);
     return {
       status: 200,
       body: {
-        ...parsed,
+        ...normalized,
         generatedAt: new Date().toISOString(),
         model: 'gemini-helium',
       },

@@ -302,7 +302,7 @@ export function MeetingReviewEditor({ notes, onChange, readOnly = false }: Meeti
                       description: '',
                       assignee: 'Not specified',
                       deadline: 'Not specified',
-                      priority: 'Medium',
+                      priority: 'Not specified',
                       status: 'Pending',
                       evidenceQuote: '',
                     },
@@ -331,7 +331,11 @@ export function MeetingReviewEditor({ notes, onChange, readOnly = false }: Meeti
                       <span aria-hidden="true">·</span>
                       <span>Deadline: {t.deadline || 'Not specified'}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{t.priority} priority</span>
+                      <span>
+                        {t.priority && t.priority !== 'Not specified'
+                          ? `${t.priority} priority`
+                          : 'Priority: Not specified'}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>{t.status}</span>
                     </div>
@@ -412,6 +416,16 @@ export function MeetingReviewEditor({ notes, onChange, readOnly = false }: Meeti
                           ))}
                         </select>
                       </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">Evidence quote (optional)</label>
+                      <input
+                        type="text"
+                        value={t.evidenceQuote}
+                        placeholder="Short verbatim quote supporting the task, owner, or deadline"
+                        onChange={(e) => updateActionItem(t.id, { evidenceQuote: e.target.value })}
+                        className="w-full px-2.5 py-1.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg"
+                      />
                     </div>
                   </>
                 )}

@@ -264,7 +264,7 @@ export function CapturePage({
           description: t.description,
           assignee: t.assignee || 'Not specified',
           deadline: t.deadline || 'Not specified',
-          priority: t.priority || 'Medium',
+          priority: t.priority || 'Not specified',
           status: 'Pending',
           evidenceQuote: t.evidenceQuote || '',
         })),

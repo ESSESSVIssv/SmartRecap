@@ -26,7 +26,7 @@ export const MEETING_CATEGORIES: MeetingCategory[] = [
 export const MEETING_SOURCES: MeetingSourceType[] = ['recording', 'paste', 'upload', 'manual'];
 export const MEETING_STATUSES: MeetingStatus[] = ['Draft', 'Processing', 'Failed', 'Saved'];
 export const DECISION_STATUSES: DecisionStatus[] = ['Confirmed', 'Proposed', 'Needs Confirmation'];
-export const ACTION_PRIORITIES: ActionPriority[] = ['Low', 'Medium', 'High'];
+export const ACTION_PRIORITIES: ActionPriority[] = ['Not specified', 'Low', 'Medium', 'High'];
 export const ACTION_STATUSES: ActionStatus[] = ['Pending', 'In Progress', 'Completed'];
 
 export const LIMITS = {
@@ -226,7 +226,7 @@ export function validateBackupJson(raw: unknown): {
     }
     const priority = ACTION_PRIORITIES.includes(t.priority as ActionPriority)
       ? (t.priority as ActionPriority)
-      : 'Medium';
+      : 'Not specified';
     const status = ACTION_STATUSES.includes(t.status as ActionStatus)
       ? (t.status as ActionStatus)
       : 'Pending';

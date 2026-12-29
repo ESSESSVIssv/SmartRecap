@@ -52,7 +52,7 @@ export function TasksPage({
     description: '',
     assignee: '',
     deadline: '',
-    priority: 'Medium' as ActionPriority,
+    priority: 'Not specified' as ActionPriority,
     status: 'Pending' as ActionStatus,
   });
 
@@ -62,7 +62,7 @@ export function TasksPage({
     description: '',
     assignee: 'Not specified',
     deadline: 'Not specified',
-    priority: 'Medium' as ActionPriority,
+    priority: 'Not specified' as ActionPriority,
   });
 
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -175,7 +175,7 @@ export function TasksPage({
         description: '',
         assignee: 'Not specified',
         deadline: 'Not specified',
-        priority: 'Medium',
+        priority: 'Not specified',
       });
       await onRefresh();
     } catch (err) {
@@ -454,7 +454,11 @@ export function TasksPage({
                             {overdue ? `Overdue (${formatShortDate(t.deadline)})` : formatShortDate(t.deadline)}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>{t.priority} priority</span>
+                          <span>
+                            {t.priority && t.priority !== 'Not specified'
+                              ? `${t.priority} priority`
+                              : 'Priority: Not specified'}
+                          </span>
                         </div>
                       </div>
 

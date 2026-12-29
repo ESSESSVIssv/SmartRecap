@@ -636,7 +636,7 @@ export async function upsertMeetingWithActionItems(
         : [];
       const draftItems = Array.isArray(draftItemsInput) ? draftItemsInput.slice(0, 200) : [];
       const keptIds = new Set<string>();
-      const validPriorities = new Set(['Low', 'Medium', 'High']);
+      const validPriorities = new Set(['Not specified', 'Low', 'Medium', 'High']);
       const validTaskStatuses = new Set(['Pending', 'In Progress', 'Completed']);
 
       for (const rawItem of draftItems) {
@@ -646,7 +646,7 @@ export async function upsertMeetingWithActionItems(
 
         const rawTaskId = clamp(t.id, MAX_STR.id);
         const taskId = rawTaskId && ID_PATTERN.test(rawTaskId) ? rawTaskId : generateSafeRecordId('tsk');
-        const priority = validPriorities.has(String(t.priority)) ? String(t.priority) : 'Medium';
+        const priority = validPriorities.has(String(t.priority)) ? String(t.priority) : 'Not specified';
         const taskStatus = validTaskStatuses.has(String(t.status)) ? String(t.status) : 'Pending';
 
         const taskExisting = await tx
@@ -732,9 +732,9 @@ export async function createWorkspaceActionItem(
   if (!meetingId || !ID_PATTERN.test(meetingId)) throw new Error('Valid related meeting is required.');
   if (!description) throw new Error('Task description is required.');
 
-  const validPriorities = new Set(['Low', 'Medium', 'High']);
+  const validPriorities = new Set(['Not specified', 'Low', 'Medium', 'High']);
   const validStatuses = new Set(['Pending', 'In Progress', 'Completed']);
-  const priority = validPriorities.has(String(input.priority)) ? String(input.priority) : 'Medium';
+  const priority = validPriorities.has(String(input.priority)) ? String(input.priority) : 'Not specified';
   const status = validStatuses.has(String(input.status)) ? String(input.status) : 'Pending';
   const db = getDb();
 
@@ -785,7 +785,7 @@ export async function updateWorkspaceActionItem(
   }
   if (updates.assignee !== undefined) patch.assignee = clamp(updates.assignee, MAX_STR.assignee) || 'Not specified';
   if (updates.deadline !== undefined) patch.deadline = clamp(updates.deadline, MAX_STR.deadline) || 'Not specified';
-  if (updates.priority !== undefined && ['Low', 'Medium', 'High'].includes(String(updates.priority))) {
+  if (updates.priority !== undefined && ['Not specified', 'Low', 'Medium', 'High'].includes(String(updates.priority))) {
     patch.priority = String(updates.priority);
   }
   if (updates.status !== undefined && ['Pending', 'In Progress', 'Completed'].includes(String(updates.status))) {

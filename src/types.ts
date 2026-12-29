@@ -14,7 +14,7 @@ export type MeetingStatus = 'Draft' | 'Processing' | 'Failed' | 'Saved';
 
 export type DecisionStatus = 'Confirmed' | 'Proposed' | 'Needs Confirmation';
 
-export type ActionPriority = 'Low' | 'Medium' | 'High';
+export type ActionPriority = 'Not specified' | 'Low' | 'Medium' | 'High';
 
 export type ActionStatus = 'Pending' | 'In Progress' | 'Completed';
 
