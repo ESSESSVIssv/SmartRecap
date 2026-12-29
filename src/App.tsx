@@ -7,7 +7,6 @@ import {
   FolderOpen,
   LayoutDashboard,
   Loader2,
-  LogIn,
   LogOut,
   Menu,
   Search,
@@ -61,7 +60,6 @@ import type {
   UserProfile,
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { AccountModal } from './components/AccountModal';
 import { DashboardPage } from './pages/DashboardPage';
 import { CapturePage } from './pages/CapturePage';
 import { LibraryPage } from './pages/LibraryPage';
@@ -70,6 +68,7 @@ import { TasksPage } from './pages/TasksPage';
 import { MemorySearchPage } from './pages/MemorySearchPage';
 import { ExportsPage } from './pages/ExportsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { LoginPage } from './pages/LoginPage';
 
 const NAV_ITEMS: Array<{ id: AppPage; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -106,6 +105,7 @@ function SmartRecapApp() {
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
   const [actionItems, setActionItems] = useState<ActionItemRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [bootstrapped, setBootstrapped] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
   const [dataError, setDataError] = useState('');
   const [serverHealth, setServerHealth] = useState<ServerHealth | null>(null);
@@ -113,8 +113,6 @@ function SmartRecapApp() {
   const [legacyBrowserCount, setLegacyBrowserCount] = useState(0);
   const [migratingLegacy, setMigratingLegacy] = useState(false);
 
-  const [accountModalOpen, setAccountModalOpen] = useState(false);
-  const [accountModalTab, setAccountModalTab] = useState<'login' | 'register'>('login');
   const [loggingOut, setLoggingOut] = useState(false);
 
   const loadLocalWorkspace = useCallback(() => {
@@ -159,6 +157,7 @@ function SmartRecapApp() {
       );
     } finally {
       setLoading(false);
+      setBootstrapped(true);
     }
   }, [loadCloudWorkspace, loadLocalWorkspace]);
 
@@ -327,12 +326,6 @@ function SmartRecapApp() {
     await bootstrapSession();
   }, [bootstrapSession, loadLocalWorkspace, profile.uid, storageMode]);
 
-  const handleOpenAccountModal = (tab: 'login' | 'register' = 'login') => {
-    setAccountModalTab(tab);
-    setAccountModalOpen(true);
-    setMobileMenuOpen(false);
-  };
-
   const handleLogin = useCallback(
     async (input: { email: string; password: string }) => {
       setDataError('');
@@ -359,11 +352,15 @@ function SmartRecapApp() {
       if (storageMode === 'local') {
         const nextProfile = await registerLocalBrowserAccount(input);
         setProfile(nextProfile);
+        setSelectedMeetingId(null);
+        setPage('dashboard');
         loadLocalWorkspace();
         return;
       }
       const res = await registerCloudAccount(input);
       setProfile(res.profile);
+      setSelectedMeetingId(null);
+      setPage('dashboard');
       await loadCloudWorkspace();
     },
     [loadCloudWorkspace, loadLocalWorkspace, storageMode]
@@ -376,6 +373,8 @@ function SmartRecapApp() {
       setSelectedMeetingId(null);
       setPage('dashboard');
       setMobileMenuOpen(false);
+      setMeetings([]);
+      setActionItems([]);
       if (storageMode === 'local') {
         logoutLocalBrowserAccount();
         loadLocalWorkspace();
@@ -415,6 +414,30 @@ function SmartRecapApp() {
     : storageMode === 'cloud'
       ? shortSessionId(profile.uid)
       : 'Saved privately in browser';
+
+  if (!bootstrapped) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F7] text-[#0F172A] flex flex-col items-center justify-center gap-3 px-6">
+        <span className="font-display text-xl font-bold tracking-tight text-[#0F172A]">
+          SmartRecap
+        </span>
+        <Loader2 className="w-5 h-5 text-[#5B42C6] animate-spin" aria-label="Loading workspace" />
+      </div>
+    );
+  }
+
+  if (!profile.isRegistered) {
+    return (
+      <LoginPage
+        storageMode={storageMode}
+        hasExistingMeetings={meetings.length > 0}
+        bootstrapError={dataError}
+        onRetryBootstrap={bootstrapSession}
+        onLogin={handleLogin}
+        onRegister={handleRegister}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#FAF9F7] text-[#0F172A] flex">
@@ -462,26 +485,15 @@ function SmartRecapApp() {
               {sidebarCaption}
             </p>
           </div>
-          {profile.isRegistered ? (
-            <button
-              type="button"
-              disabled={loggingOut}
-              onClick={handleLogout}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] hover:bg-slate-700 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
-            >
-              {loggingOut ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />}
-              Log out
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleOpenAccountModal('login')}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              Sign in / Create account
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={loggingOut}
+            onClick={handleLogout}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] hover:bg-slate-700 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {loggingOut ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />}
+            Log out
+          </button>
         </div>
       </aside>
 
@@ -534,26 +546,15 @@ function SmartRecapApp() {
                   {sidebarCaption}
                 </p>
               </div>
-              {profile.isRegistered ? (
-                <button
-                  type="button"
-                  disabled={loggingOut}
-                  onClick={handleLogout}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] rounded-lg cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Log out
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleOpenAccountModal('login')}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] rounded-lg cursor-pointer"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  Sign in / Create account
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={handleLogout}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-[#1E293B] rounded-lg cursor-pointer disabled:opacity-60"
+              >
+                {loggingOut ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogOut className="w-3.5 h-3.5" />}
+                Log out
+              </button>
             </div>
           </aside>
         </div>
@@ -728,7 +729,6 @@ function SmartRecapApp() {
               serverHealth={serverHealth}
               storageMode={storageMode}
               onUpdateProfile={handleUpdateProfile}
-              onOpenAccountModal={handleOpenAccountModal}
               onLogout={handleLogout}
               onDeleteMeeting={handleDeleteMeeting}
               onDeleteAllData={handleDeleteAllData}
@@ -737,17 +737,6 @@ function SmartRecapApp() {
           )}
         </main>
       </div>
-
-      <AccountModal
-        key={`${accountModalOpen}-${accountModalTab}`}
-        open={accountModalOpen}
-        initialTab={accountModalTab}
-        storageMode={storageMode}
-        hasExistingMeetings={meetings.length > 0}
-        onClose={() => setAccountModalOpen(false)}
-        onLogin={handleLogin}
-        onRegister={handleRegister}
-      />
     </div>
   );
 }
